@@ -52,17 +52,19 @@ function onOpen() {
     .addItem('Sync Status Changes (Active / Pending / Revoked)', 'syncAllStatuses')
     .addSeparator()
     .addItem('Revoke Selected Row Offer', 'revokeSelectedRowOffer')
+    .addSeparator()
+    .addItem('Diagnose Webhook Secret Fingerprint', 'diagnoseWebhookConfig')
     .addToUi();
 }
 
 function getConfig_() {
   const props = PropertiesService.getScriptProperties();
-  const apiBaseUrl = (props.getProperty('API_BASE_URL') || '').replace(/\/+$/, '');
-  const webhookSecret = props.getProperty('OFFER_WEBHOOK_SECRET') || '';
-  const templateDocId = props.getProperty('TEMPLATE_DOC_ID') || '';
-  const outputFolderId = props.getProperty('OUTPUT_FOLDER_ID') || '';
-  const sheetName = props.getProperty('SHEET_NAME') || 'Internships';
-  const autoEmail = (props.getProperty('AUTO_EMAIL_OFFER') || 'false').toLowerCase() === 'true';
+  const apiBaseUrl = (props.getProperty('API_BASE_URL') || '').trim().replace(/\/+$/, '');
+  const webhookSecret = (props.getProperty('OFFER_WEBHOOK_SECRET') || '').trim();
+  const templateDocId = (props.getProperty('TEMPLATE_DOC_ID') || '').trim();
+  const outputFolderId = (props.getProperty('OUTPUT_FOLDER_ID') || '').trim();
+  const sheetName = (props.getProperty('SHEET_NAME') || 'Internships').trim() || 'Internships';
+  const autoEmail = (props.getProperty('AUTO_EMAIL_OFFER') || 'false').trim().toLowerCase() === 'true';
 
   if (!apiBaseUrl || !webhookSecret) {
     throw new Error('Missing API_BASE_URL or OFFER_WEBHOOK_SECRET in Script Properties.');
@@ -628,4 +630,40 @@ function revokeSelectedRowOffer() {
 
   writeCell_(sheet, rowNum, h, COLS.STATUS, 'revoked');
   ui.alert('Offer ' + offerId + ' has been revoked in the live SUJJU verification registry.');
+}
+
+/**
+ * Safe administrator-only diagnostic: displays ONLY secret length, trimmed length,
+ * whitespace/quote detection, and a short SHA-256 fingerprint (first 12 hex chars).
+ * Never displays or logs the actual secret value.
+ */
+function diagnoseWebhookConfig() {
+  const props = PropertiesService.getScriptProperties();
+  const rawSecret = props.getProperty('OFFER_WEBHOOK_SECRET');
+  const apiBaseUrl = (props.getProperty('API_BASE_URL') || '').trim();
+  const sheetName = (props.getProperty('SHEET_NAME') || 'Internships').trim();
+
+  const isSet = rawSecret !== null && rawSecret !== undefined && String(rawSecret).length > 0;
+  const rawStr = isSet ? String(rawSecret) : '';
+  const trimmedStr = rawStr.trim();
+  const hasEdgeWhitespace = rawStr !== trimmedStr;
+  const hasNewlines = /[\r\n]/.test(rawStr);
+  const hasQuotes = /^["']|["']$/.test(trimmedStr);
+  const shortFingerprint = trimmedStr ? sha256Hex_(trimmedStr).slice(0, 12) : '(empty)';
+
+  const lines = [
+    'SUJJU Webhook Configuration Diagnostic (Secret Never Shown)',
+    '----------------------------------------------------------',
+    'API_BASE_URL: ' + (apiBaseUrl || '(not set)'),
+    'SHEET_NAME: ' + sheetName,
+    'OFFER_WEBHOOK_SECRET present: ' + (isSet ? 'Yes' : 'No'),
+    'Raw length: ' + rawStr.length,
+    'Trimmed length: ' + trimmedStr.length,
+    'Leading/trailing whitespace: ' + (hasEdgeWhitespace ? 'YES (trim recommended)' : 'No'),
+    'Contains newline characters: ' + (hasNewlines ? 'YES (remove line breaks)' : 'No'),
+    'Wrapped in quotes: ' + (hasQuotes ? 'YES (remove quotes)' : 'No'),
+    'SHA-256 fingerprint (12 hex): ' + shortFingerprint,
+  ];
+
+  SpreadsheetApp.getUi().alert(lines.join('\n'));
 }

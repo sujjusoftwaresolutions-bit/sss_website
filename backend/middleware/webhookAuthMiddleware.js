@@ -3,11 +3,15 @@ const { protect, admin } = require('./authMiddleware');
 
 /**
  * Constant-time string comparison for webhook shared secrets.
+ * Trims leading/trailing whitespace and rejects empty values.
  */
 const safeCompare = (provided, expected) => {
-  if (!provided || !expected) return false;
-  const a = Buffer.from(String(provided));
-  const b = Buffer.from(String(expected));
+  const cleanProvided = String(provided || '').trim();
+  const cleanExpected = String(expected || '').trim();
+  if (!cleanProvided || !cleanExpected) return false;
+
+  const a = Buffer.from(cleanProvided, 'utf8');
+  const b = Buffer.from(cleanExpected, 'utf8');
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
 };
@@ -18,15 +22,23 @@ const safeCompare = (provided, expected) => {
  * 2) An authenticated Admin user carrying `Authorization: Bearer <jwt>`.
  */
 const verifyWebhookOrAdmin = (req, res, next) => {
-  const providedSecret = req.headers['x-webhook-secret'];
-  const expectedSecret = process.env.OFFER_WEBHOOK_SECRET;
+  const rawProvided = req.headers['x-webhook-secret'];
+  const expectedSecret = String(process.env.OFFER_WEBHOOK_SECRET || '').trim();
 
-  if (providedSecret) {
+  if (rawProvided !== undefined) {
     if (!expectedSecret) {
       console.error('OFFER_WEBHOOK_SECRET is not configured on the server.');
       return res.status(500).json({
         success: false,
         message: 'Offer webhook authentication is not configured on the server.',
+      });
+    }
+
+    const providedSecret = String(rawProvided).trim();
+    if (!providedSecret) {
+      return res.status(401).json({
+        success: false,
+        message: 'Unauthorized: webhook secret cannot be empty.',
       });
     }
 
@@ -55,4 +67,4 @@ const verifyWebhookOrAdmin = (req, res, next) => {
   });
 };
 
-module.exports = { verifyWebhookOrAdmin };
+module.exports = { verifyWebhookOrAdmin, safeCompare };
