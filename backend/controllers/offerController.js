@@ -1,3 +1,4 @@
+const QRCode = require('qrcode');
 const OfferLetter = require('../models/OfferLetter');
 
 const OFFICIAL_QR_VERIFY_URL = 'https://sujjusoftwaresolutions.com/verify-certificate';
@@ -596,10 +597,68 @@ const listOffers = async (req, res) => {
   }
 };
 
+// @desc    Generate QR PNG image for a verified offer on our own backend (no third-party QR service)
+// @route   POST /api/offers/qr
+// @access  Webhook (X-Webhook-Secret) or Admin JWT
+const generateOfferQrImage = async (req, res) => {
+  try {
+    const normalizedId = String(req.body?.offerId || '').trim().toUpperCase();
+    const rawToken = String(req.body?.verificationToken || '').trim();
+
+    if (!normalizedId || !OFFER_ID_REGEX.test(normalizedId) || !rawToken || !TOKEN_HEX_REGEX.test(rawToken)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid offerId and verificationToken are required.',
+      });
+    }
+
+    const offer = await OfferLetter.findOne({ offerId: normalizedId }).select('+verificationTokenHash');
+    if (!offer) {
+      return res.status(404).json({
+        success: false,
+        message: 'Offer letter not found.',
+      });
+    }
+
+    if (!OfferLetter.verifyTokenHash(rawToken, offer.verificationTokenHash)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Verification token does not match this offer record.',
+      });
+    }
+
+    const verifyUrl = buildVerifyUrl(offer.offerId, rawToken);
+    const pngBuffer = await QRCode.toBuffer(verifyUrl, {
+      type: 'png',
+      width: 280,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#050B14',
+        light: '#FFFFFF',
+      },
+    });
+
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.status(200).send(pngBuffer);
+  } catch (error) {
+    // Never log request body, raw token, or verification URL
+    console.error('Offer QR image generation error:', error.name || 'Error');
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to generate verification QR image.',
+    });
+  }
+};
+
 module.exports = {
   verifyOffer,
   syncOffer,
   updateOfferStatus,
   listOffers,
+  generateOfferQrImage,
   OFFICIAL_QR_VERIFY_URL,
 };

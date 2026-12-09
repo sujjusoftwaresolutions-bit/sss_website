@@ -194,18 +194,30 @@ function apiRequest_(url, method, payload, webhookSecret) {
 }
 
 /**
+ * Fetches a crisp PNG QR image directly from the SUJJU backend (POST /api/offers/qr)
+ * over HTTPS POST body so the raw verification token is never sent to any third-party
+ * QR provider and never appears in URL query logs.
  * Replaces {{QR_CODE}} inside the Verification Portal table cell on Page 1
- * (also safely checks body, header, and footer) without disturbing the 2-page layout.
+ * without disturbing the 2-page layout.
  */
-function insertQrCodeIntoDoc_(doc, verifyUrl) {
-  const qrEndpoint =
-    'https://api.qrserver.com/v1/create-qr-code/?size=240x240&ecc=M&margin=4&data=' +
-    encodeURIComponent(verifyUrl);
-  const qrResp = UrlFetchApp.fetch(qrEndpoint, { muteHttpExceptions: true });
+function insertQrCodeIntoDoc_(doc, config, offerId, rawToken) {
+  const qrResp = UrlFetchApp.fetch(config.apiBaseUrl + '/offers/qr', {
+    method: 'post',
+    contentType: 'application/json',
+    muteHttpExceptions: true,
+    headers: {
+      'X-Webhook-Secret': config.webhookSecret,
+    },
+    payload: JSON.stringify({
+      offerId: offerId,
+      verificationToken: rawToken,
+    }),
+  });
+
   if (qrResp.getResponseCode() !== 200) {
-    throw new Error('Failed to fetch QR code image (HTTP ' + qrResp.getResponseCode() + ').');
+    throw new Error('Failed to generate QR code from SUJJU backend (HTTP ' + qrResp.getResponseCode() + ').');
   }
-  const qrBlob = qrResp.getBlob().setName('offer-qr.png');
+  const qrBlob = qrResp.getBlob().setName(offerId + '-qr.png');
 
   const containers = [doc.getBody(), doc.getHeader(), doc.getFooter()].filter(Boolean);
   for (let c = 0; c < containers.length; c++) {
@@ -239,9 +251,9 @@ function insertQrCodeIntoDoc_(doc, verifyUrl) {
 
 /**
  * Copies the Master Google Docs template into 03_GENERATED_OFFER_LETTERS,
- * fills all 20 placeholders + QR code, exports PDF, and keeps BOTH the Google Doc and PDF.
+ * fills all 20 placeholders + self-hosted QR code, exports PDF, and keeps BOTH the Google Doc and PDF.
  */
-function generateDocAndPdf_(config, docFields, verifyUrl) {
+function generateDocAndPdf_(config, docFields, rawToken) {
   if (!config.templateDocId || !config.outputFolderId) {
     throw new Error('Missing TEMPLATE_DOC_ID or OUTPUT_FOLDER_ID in Script Properties.');
   }
@@ -287,7 +299,7 @@ function generateDocAndPdf_(config, docFields, verifyUrl) {
     });
   });
 
-  insertQrCodeIntoDoc_(doc, verifyUrl);
+  insertQrCodeIntoDoc_(doc, config, docFields.offerId, rawToken);
   doc.saveAndClose();
 
   const pdfBlob = copyFile.getAs('application/pdf').setName(fileBaseName + '.pdf');
@@ -441,7 +453,7 @@ function generatePendingOfferLetters() {
 
       const tokenHash = sha256Hex_(rawToken);
 
-      // 2) Fill Master Google Docs Template + Embed QR Code + Export PDF into 03_GENERATED_OFFER_LETTERS
+      // 2) Fill Master Google Docs Template + Embed Self-Hosted QR Code + Export PDF into 03_GENERATED_OFFER_LETTERS
       const docResult = generateDocAndPdf_(
         config,
         {
@@ -465,7 +477,7 @@ function generatePendingOfferLetters() {
           purpose: purpose,
           responsibilities: responsibilities,
         },
-        verifyUrl
+        rawToken
       );
 
       // 3) Sync generated PDF URL & Google Doc ID back to SUJJU Backend (keeps same QR token)
@@ -500,6 +512,7 @@ function generatePendingOfferLetters() {
       writeCell_(sheet, rowNum, h, COLS.GOOGLE_DOC_URL, docResult.googleDocUrl);
 
       // 5) Optional: Auto-email PDF Offer Letter (only when AUTO_EMAIL_OFFER = 'true' and status is active)
+      // Raw verification token stays strictly inside the attached PDF QR code, not in plain email text
       if (config.autoEmail && persistedStatus === 'active' && docResult.pdfBlob) {
         MailApp.sendEmail({
           to: email,
@@ -513,9 +526,7 @@ function generatePendingOfferLetters() {
             domain +
             ') at SUJJU Software Solutions.\n\nOffer ID: ' +
             offerId +
-            '\nVerify online: ' +
-            verifyUrl +
-            '\n\nBest regards,\nSUJJU Software Solutions',
+            '\nVerification Portal: https://sujjusoftwaresolutions.com/verify-certificate\n(Scan the QR code printed on Page 1 of your offer letter to verify instantly.)\n\nBest regards,\nSUJJU Software Solutions',
           attachments: [docResult.pdfBlob],
         });
       }

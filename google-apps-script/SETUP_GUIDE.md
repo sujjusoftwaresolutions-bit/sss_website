@@ -50,8 +50,14 @@ This guide connects your existing Google Workspace setup directly to the SUJJU S
 
 ---
 
-## 4. Backend Environment Variables (When Ready to Go Live)
+## 4. Backend Requirements & Environment Variables (When Ready to Go Live)
 
+### Backend Dependency (Self-Hosted QR Generation)
+QR code PNG images are generated **directly on the SUJJU backend** via `POST /api/offers/qr` using the `qrcode` npm package (zero third-party QR providers).
+- Make sure your backend deployment runs `npm install` (so `qrcode` in `backend/package.json` is installed).
+- The raw `verificationToken` is sent only inside an authenticated HTTPS `POST` JSON body (`X-Webhook-Secret` header), validated against MongoDB's SHA-256 `verificationTokenHash`, returned as an uncached `image/png` (`Cache-Control: no-store`), and is **never logged** or exposed to third parties.
+
+### Environment Variables
 Generate a 64-character random hex secret:
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"

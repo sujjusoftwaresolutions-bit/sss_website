@@ -1,5 +1,11 @@
 const express = require('express');
-const { verifyOffer, syncOffer, updateOfferStatus, listOffers } = require('../controllers/offerController');
+const {
+  verifyOffer,
+  syncOffer,
+  updateOfferStatus,
+  listOffers,
+  generateOfferQrImage,
+} = require('../controllers/offerController');
 const { protect, admin } = require('../middleware/authMiddleware');
 const { verifyWebhookOrAdmin } = require('../middleware/webhookAuthMiddleware');
 
@@ -11,6 +17,7 @@ router.get('/verify/:offerId', verifyOffer);
 
 // Google Sheets / Docs Apps Script webhook OR Admin JWT
 router.post('/sync', verifyWebhookOrAdmin, syncOffer);
+router.post('/qr', verifyWebhookOrAdmin, generateOfferQrImage);
 router.post('/', verifyWebhookOrAdmin, syncOffer);
 router.patch('/:offerId/status', verifyWebhookOrAdmin, updateOfferStatus);
 
