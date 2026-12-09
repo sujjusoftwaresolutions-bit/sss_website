@@ -117,6 +117,18 @@ const downloadCertificate = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Certificate file not found.' });
     }
 
+    // Ownership check — admin can download any certificate, user can only download their own
+    if (
+      certificate.userId &&
+      certificate.userId.toString() !== req.user.id &&
+      req.user.role !== 'admin'
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Unauthorized. You do not have permission to download this certificate.',
+      });
+    }
+
     const fileUrl = certificate.certificateURL;
 
     // If stored as a Cloudinary URL (http/https), fetch and pipe it
@@ -143,9 +155,9 @@ const downloadCertificate = async (req, res) => {
       return res.send(Buffer.from(fileResponse.data));
     }
 
-    // Legacy: local file path
-    const relativePath = fileUrl.replace(/^\/uploads\//, '');
-    const filePath = path.join(__dirname, '..', 'uploads', relativePath);
+    // Legacy: local file path — sanitize using path.basename to prevent path traversal
+    const safeFilename = path.basename(fileUrl);
+    const filePath = path.join(__dirname, '..', 'uploads', safeFilename);
 
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ success: false, message: 'Certificate file missing on server. Please re-upload.' });

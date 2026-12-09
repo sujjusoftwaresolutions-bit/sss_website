@@ -3,7 +3,12 @@ const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 const User = require('./models/User');
 
-mongoose.connect(process.env.MONGODB_URI || 'mongodb+srv://sujjusoftwaresolutions_db_user:Sujjuuppu2026@cluster0.g21d2ib.mongodb.net/sujju_software?retryWrites=true&w=majority&appName=Cluster0')
+if (!process.env.MONGODB_URI) {
+  console.error('❌ MONGODB_URI environment variable is missing.');
+  process.exit(1);
+}
+
+mongoose.connect(process.env.MONGODB_URI)
   .then(async () => {
     const targetEmail = 'sujjusoftwaresolutions@gmail.com';
     const targetUser = await User.findOne({ email: targetEmail });

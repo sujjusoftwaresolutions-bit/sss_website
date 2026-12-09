@@ -14,7 +14,7 @@ const SEO = ({ title, description, keywords, image, url }) => {
   const defaultImage = 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=1200&q=80';
   const metaImage = image || defaultImage;
   
-  const siteUrl = url || 'https://sujjusoftware.com';
+  const siteUrl = url || 'https://sujjusoftwaresolutions.com';
 
   return (
     <Helmet>

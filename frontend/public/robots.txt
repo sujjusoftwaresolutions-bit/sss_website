@@ -1,0 +1,13 @@
+# ==============================================================================
+# SUJJU SOFTWARE SOLUTIONS - Search Engine Optimization (Robots.txt)
+# Website: https://sujjusoftwaresolutions.com
+# ==============================================================================
+
+User-agent: *
+Allow: /
+Disallow: /admin-dashboard
+Disallow: /admin-signup
+Disallow: /api/
+
+# Sitemap Location for Google / Bing Search Indexing
+Sitemap: https://sujjusoftwaresolutions.com/sitemap.xml

@@ -7,7 +7,12 @@ const protect = async (req, res, next) => {
   if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
     try {
       token = req.headers.authorization.split(' ')[1];
-      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'sujju_secret_key_2026');
+      const secret = process.env.JWT_SECRET;
+      if (!secret) {
+        console.error('FATAL ERROR: JWT_SECRET environment variable is missing.');
+        return res.status(500).json({ success: false, message: 'Server configuration error' });
+      }
+      const decoded = jwt.verify(token, secret);
       
       req.user = await User.findById(decoded.id).select('-password');
       
@@ -15,15 +20,15 @@ const protect = async (req, res, next) => {
         return res.status(401).json({ success: false, message: 'Not authorized, user not found' });
       }
 
-      next();
+      return next();
     } catch (error) {
-      console.error(error);
-      res.status(401).json({ success: false, message: 'Not authorized, token failed' });
+      console.error('JWT verification error:', error.message);
+      return res.status(401).json({ success: false, message: 'Not authorized, token invalid or expired' });
     }
   }
 
   if (!token) {
-    res.status(401).json({ success: false, message: 'Not authorized, no token' });
+    return res.status(401).json({ success: false, message: 'Not authorized, no token provided' });
   }
 };
 
