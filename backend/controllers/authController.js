@@ -4,7 +4,11 @@ const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
 
 const generateToken = (id) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET || 'sujju_secret_key_2026', {
+  const secret = process.env.JWT_SECRET || 'sujju_secret_key_2026';
+  if (!process.env.JWT_SECRET) {
+    console.warn('⚠️ JWT_SECRET environment variable is missing; using fallback secret.');
+  }
+  return jwt.sign({ id }, secret, {
     expiresIn: '30d',
   });
 };
@@ -13,15 +17,21 @@ const generateToken = (id) => {
 const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString();
 
 // ── Nodemailer transporter (Gmail SMTP) ───────────────────────────────────────
+const getEmailCredentials = () => ({
+  user: process.env.EMAIL_USER || process.env.SMTP_EMAIL,
+  pass: process.env.EMAIL_PASS || process.env.SMTP_PASSWORD,
+});
+
 const createTransporter = () => {
-  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+  const { user, pass } = getEmailCredentials();
+  if (!user || !pass) {
     return null; // Email not configured — fall back to console log
   }
   return nodemailer.createTransport({
     service: 'gmail',
     auth: {
-      user: process.env.EMAIL_USER,
-      pass: process.env.EMAIL_PASS,
+      user,
+      pass,
     },
   });
 };
@@ -34,8 +44,9 @@ const sendOTPEmail = async (email, otp) => {
     return;
   }
 
+  const { user } = getEmailCredentials();
   const mailOptions = {
-    from: `"SUJJU Software Solutions" <${process.env.EMAIL_USER}>`,
+    from: `"SUJJU Software Solutions" <${user}>`,
     to: email,
     subject: '🔐 Your OTP for SUJJU Software Solutions',
     html: `
@@ -54,8 +65,12 @@ const sendOTPEmail = async (email, otp) => {
     `,
   };
 
-  await transporter.sendMail(mailOptions);
-  console.log(`[EMAIL SENT] OTP to ${email}`);
+  try {
+    await transporter.sendMail(mailOptions);
+    console.log(`[EMAIL SENT] OTP to ${email}`);
+  } catch (mailError) {
+    console.error(`[EMAIL ERROR] Failed to send OTP to ${email}:`, mailError.message);
+  }
 };
 
 // ── Register User ──────────────────────────────────────────────────────────────

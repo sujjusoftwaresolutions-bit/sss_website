@@ -5,11 +5,13 @@ const mongoose = require('mongoose');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
-const mongoSanitize = require('express-mongo-sanitize');
 const hpp = require('hpp');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+
+// ─── Reverse Proxy Trust (Required for Cloudflare & cPanel Passenger Rate Limiting) ─
+app.set('trust proxy', 1);
 
 // ─── Disable X-Powered-By Header ──────────────────────────────────────────────
 app.disable('x-powered-by');
@@ -40,11 +42,15 @@ app.use(
   })
 );
 
-// ─── Dynamic CORS (Strict Origin Whitelist - No Netlify) ──────────────────────
+// ─── Dynamic CORS (Whitelist production domains + Netlify + local dev) ────────
 const allowedOrigins = [
   process.env.FRONTEND_URL,
   'http://localhost:5173',
   'http://localhost:3000',
+  'https://sujjusoftwaresolutions.netlify.app',
+  'https://www.sujjusoftwaresolutions.netlify.app',
+  'https://sujjusoftwaresolutions.com',
+  'https://www.sujjusoftwaresolutions.com',
   'https://sujjusoftware.com',
   'https://www.sujjusoftware.com',
 ].filter(Boolean);
@@ -74,10 +80,10 @@ const apiLimiter = rateLimit({
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 5, // Strict 5 failed login/register attempts per 15 mins
+  max: 20, // Limit repeated login/register attempts per 15 mins
   standardHeaders: true,
   legacyHeaders: false,
-  message: { success: false, message: 'Too many login attempts. Account temporarily locked for 15 minutes.' },
+  message: { success: false, message: 'Too many attempts. Please try again after 15 minutes.' },
 });
 
 const contactLimiter = rateLimit({
@@ -87,16 +93,32 @@ const contactLimiter = rateLimit({
 });
 
 app.use('/api/', apiLimiter);
-app.use('/api/auth/login', authLimiter);
-app.use('/api/auth/register', authLimiter);
-app.use('/api/contact', contactLimiter);
+app.use(['/api/auth/login', '/auth/login'], authLimiter);
+app.use(['/api/auth/register', '/auth/register'], authLimiter);
+app.use(['/api/contact', '/contact'], contactLimiter);
 
 // ─── Body Parsing & Data Sanitization ──────────────────────────────────────────
 app.use(express.json({ limit: '10kb' })); // Prevent large payload flooding
 app.use(express.urlencoded({ extended: true, limit: '10kb' }));
 
-// Prevent NoSQL Query Injection ($gt, $ne, etc.)
-app.use(mongoSanitize({ replaceWith: '_' }));
+// Prevent NoSQL Query Injection ($gt, $ne, etc.) - Express 5 Compatible
+app.use((req, res, next) => {
+  const sanitizeObj = (obj) => {
+    if (obj && typeof obj === 'object') {
+      for (const key of Object.keys(obj)) {
+        if (/^\$|\./.test(key)) {
+          delete obj[key];
+        } else {
+          sanitizeObj(obj[key]);
+        }
+      }
+    }
+  };
+  if (req.body) sanitizeObj(req.body);
+  if (req.params) sanitizeObj(req.params);
+  if (req.query) sanitizeObj(req.query);
+  next();
+});
 
 // Protect against HTTP Parameter Pollution (HPP)
 app.use(hpp());
@@ -112,17 +134,16 @@ mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/sujju_sof
     process.exit(1);
   });
 
-// ─── Routes ───────────────────────────────────────────────────────────────────
-app.use('/api/contact', require('./routes/contactRoutes'));
-app.use('/api/services', require('./routes/serviceRoutes'));
-app.use('/api/gallery', require('./routes/galleryRoutes'));
-app.use('/api/certificates', require('./routes/certificateRoutes'));
-app.use('/api/auth', require('./routes/authRoutes'));
-app.use('/api/ai', require('./routes/aiRoutes'));
-app.use('/ai', require('./routes/aiRoutes'));
+// ─── Routes (Dual Support for Passenger Subpath Routing) ─────────────────────
+['/api/contact', '/contact'].forEach(p => app.use(p, require('./routes/contactRoutes')));
+['/api/services', '/services'].forEach(p => app.use(p, require('./routes/serviceRoutes')));
+['/api/gallery', '/gallery'].forEach(p => app.use(p, require('./routes/galleryRoutes')));
+['/api/certificates', '/certificates'].forEach(p => app.use(p, require('./routes/certificateRoutes')));
+['/api/auth', '/auth'].forEach(p => app.use(p, require('./routes/authRoutes')));
+['/api/ai', '/ai'].forEach(p => app.use(p, require('./routes/aiRoutes')));
 
 // ─── Root Route ───────────────────────────────────────────────────────────────
-app.get('/', (req, res) => {
+app.get(['/', '/api'], (req, res) => {
   res.status(200).json({
     success: true,
     message: '🚀 SUJJU Software Solutions API is live!',
@@ -131,13 +152,13 @@ app.get('/', (req, res) => {
       auth: '/api/auth',
       certificates: '/api/certificates',
       contact: '/api/contact',
-      health: '/health',
+      health: '/api/health',
     }
   });
 });
 
 // ─── Health Check ─────────────────────────────────────────────────────────────
-app.get('/health', (req, res) => {
+app.get(['/health', '/api/health'], (req, res) => {
   res.status(200).json({
     status: 'ok',
     message: 'SUJJU Software Solutions API is running',
