@@ -113,6 +113,13 @@ const Login = () => {
             {!loading && <ArrowRight className="w-5 h-5" />}
           </button>
         </form>
+
+        <p className="text-center text-gray-400 text-sm mt-6">
+          Don&apos;t have an account?{' '}
+          <Link to="/signup" className="text-brand-gold font-semibold hover:underline">
+            Sign Up
+          </Link>
+        </p>
       </div>
     </div>
   );

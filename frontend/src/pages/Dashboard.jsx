@@ -102,10 +102,26 @@ const Dashboard = () => {
                 <p className="text-gray-500">College Name</p>
                 <p className="font-medium">{user?.collegeName || 'Not Provided'}</p>
               </div>
-              <div>
-                <p className="text-gray-500">Department & Year</p>
-                <p className="font-medium">{user?.department} - {user?.year}</p>
-              </div>
+              {user?.rollNumber && (
+                <div>
+                  <p className="text-gray-500">Roll Number</p>
+                  <p className="font-medium font-mono">{user.rollNumber}</p>
+                </div>
+              )}
+              {user?.phone && (
+                <div>
+                  <p className="text-gray-500">Phone Number</p>
+                  <p className="font-medium">{user.phone}</p>
+                </div>
+              )}
+              {(user?.department || user?.year) && (
+                <div>
+                  <p className="text-gray-500">Department & Year</p>
+                  <p className="font-medium">
+                    {[user?.department, user?.year].filter(Boolean).join(' - ')}
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="mt-8 pt-6 border-t border-white/10">

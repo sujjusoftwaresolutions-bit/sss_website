@@ -12,8 +12,10 @@ export const AuthProvider = ({ children }) => {
   const [token, setToken] = useState(localStorage.getItem('token') || null);
   const [loading, setLoading] = useState(true);
 
-  // Configure axios defaults - use Render backend in production
-  axios.defaults.baseURL = 'https://sss-website.onrender.com/api';
+  // Configure axios defaults - use VITE_API_URL or Render backend in production
+  axios.defaults.baseURL =
+    import.meta.env.VITE_API_URL ||
+    (import.meta.env.PROD ? 'https://sss-website.onrender.com/api' : 'http://localhost:5000/api');
 
   useEffect(() => {
     if (token) {

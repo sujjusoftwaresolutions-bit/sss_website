@@ -76,34 +76,61 @@ const sendOTPEmail = async (email, otp) => {
 // ── Register User ──────────────────────────────────────────────────────────────
 const registerUser = async (req, res) => {
   try {
-    const { fullName, collegeName, rollNumber, department, year, email, phone, password } = req.body;
+    const { fullName, collegeName, rollNumber, department = '', year = '', email, phone, password } = req.body;
 
-    const userExists = await User.findOne({ $or: [{ email }, { phone }] });
+    if (!fullName || !collegeName || !rollNumber || !email || !phone || !password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please fill in all required fields (name, email, college name, roll number, phone, password).',
+      });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be at least 6 characters long.',
+      });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedPhone = phone.trim();
+
+    const userExists = await User.findOne({ $or: [{ email: normalizedEmail }, { phone: normalizedPhone }] });
     if (userExists) {
       return res.status(400).json({ success: false, message: 'User with this email or phone already exists' });
     }
 
-    const user = await User.create({ fullName, collegeName, rollNumber, department, year, email, phone, password });
+    const user = await User.create({
+      fullName: fullName.trim(),
+      collegeName: collegeName.trim(),
+      rollNumber: rollNumber.trim(),
+      department: department.trim(),
+      year: year.trim(),
+      email: normalizedEmail,
+      phone: normalizedPhone,
+      password,
+      emailVerified: true,
+      phoneVerified: true,
+    });
 
     if (user) {
-      const emailOtp = generateOTP();
-      const phoneOtp = generateOTP();
-
-      await OTP.create({ email, otp: emailOtp, type: 'email' });
-      await OTP.create({ phone, otp: phoneOtp, type: 'phone' });
-
-      // Send email OTP (real email if configured, else console log)
-      await sendOTPEmail(email, emailOtp);
-      // Phone OTP — still mocked until Twilio is configured
-      console.log(`[SMS MOCK] OTP for ${phone}: ${phoneOtp}`);
-
       res.status(201).json({
         success: true,
-        message: 'Registration successful. OTP sent to your email and phone.',
+        message: 'Registration successful!',
         userId: user._id,
-        // Only shown in development for testing
-        debug_emailOtp: process.env.NODE_ENV !== 'production' ? emailOtp : undefined,
-        debug_phoneOtp: process.env.NODE_ENV !== 'production' ? phoneOtp : undefined,
+        token: generateToken(user._id),
+        user: {
+          _id: user._id,
+          studentId: user.studentId,
+          fullName: user.fullName,
+          email: user.email,
+          phone: user.phone,
+          rollNumber: user.rollNumber,
+          collegeName: user.collegeName,
+          department: user.department,
+          year: user.year,
+          role: user.role,
+        },
       });
     } else {
       res.status(400).json({ success: false, message: 'Invalid user data' });
@@ -205,8 +232,13 @@ const loginUser = async (req, res) => {
   try {
     const { loginId, password } = req.body;
 
+    if (!loginId || !password) {
+      return res.status(400).json({ success: false, message: 'Please enter both email/phone and password.' });
+    }
+
+    const normalizedLoginId = loginId.trim();
     const user = await User.findOne({
-      $or: [{ email: loginId.toLowerCase() }, { phone: loginId }]
+      $or: [{ email: normalizedLoginId.toLowerCase() }, { phone: normalizedLoginId }]
     });
 
     if (user && (await user.matchPassword(password))) {
@@ -218,6 +250,8 @@ const loginUser = async (req, res) => {
           studentId: user.studentId,
           fullName: user.fullName,
           email: user.email,
+          phone: user.phone,
+          rollNumber: user.rollNumber,
           collegeName: user.collegeName,
           department: user.department,
           year: user.year,

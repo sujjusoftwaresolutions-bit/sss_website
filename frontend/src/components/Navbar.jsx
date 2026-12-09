@@ -2,11 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Menu, X } from 'lucide-react';
 import { useLocation, Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 
 const Navbar = () => {
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const location = useLocation();
+  const { isAuthenticated, user } = useAuth();
 
   useEffect(() => {
     const handleScroll = () => setIsScrolled(window.scrollY > 20);
@@ -26,6 +28,9 @@ const Navbar = () => {
     { name: 'Verify Certificate', path: '/verify-certificate' },
     { name: 'CivicSense AI', path: '/civicsense-ai' },
     { name: 'Contact', path: '/contact' },
+    isAuthenticated
+      ? { name: 'Dashboard', path: user?.role === 'admin' ? '/admin-dashboard' : '/dashboard' }
+      : { name: 'Login', path: '/login' },
   ];
 
   return (
@@ -78,7 +83,7 @@ const Navbar = () => {
         </Link>
 
         {/* ─── Desktop Navigation ─────────────────────────── */}
-        <nav className="hidden lg:flex items-center" style={{ gap: 38 }}>
+        <nav className="hidden lg:flex items-center" style={{ gap: 26 }}>
           {navLinks.map((link) => {
             const isActive = location.pathname === link.path;
             return (
