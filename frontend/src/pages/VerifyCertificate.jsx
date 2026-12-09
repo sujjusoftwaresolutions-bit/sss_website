@@ -1,40 +1,30 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Search, ShieldCheck, AlertCircle, Loader2 } from 'lucide-react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import axios from 'axios';
-import { useAuth } from '../context/AuthContext';
 import SEO from '../components/SEO';
 
-const API_BASE = 'https://sss-website.onrender.com/api';
+const API_BASE =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD ? 'https://sss-website.onrender.com/api' : 'http://localhost:5000/api');
 
 const VerifyCertificate = () => {
-  const [certId, setCertId] = useState('');
+  const [searchParams] = useSearchParams();
+  const [certId, setCertId] = useState(searchParams.get('id') || '');
   const [loading, setLoading] = useState(false);
   const [downloadLoading, setDownloadLoading] = useState(false);
   const [result, setResult] = useState(null);
-  const { isAuthenticated, user } = useAuth();
-  const navigate = useNavigate();
 
-  // Redirect to signup if not authenticated
-  useEffect(() => {
-    if (!isAuthenticated) {
-      navigate('/login', { state: { from: { pathname: '/verify-certificate' } }, replace: true });
-    }
-  }, [isAuthenticated, navigate]);
-
-  const handleVerify = async (e) => {
-    e.preventDefault();
-    if (!certId.trim()) return;
+  const verifyById = async (idToVerify) => {
+    const trimmed = idToVerify.trim();
+    if (!trimmed) return;
 
     setLoading(true);
     setResult(null);
 
     try {
-      const token = localStorage.getItem('token');
-      const response = await axios.get(`${API_BASE}/certificates/${certId.trim()}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      const response = await axios.get(`${API_BASE}/certificates/${encodeURIComponent(trimmed)}`);
       setResult({ status: 'success', data: response.data });
     } catch (error) {
       setResult({
@@ -46,13 +36,23 @@ const VerifyCertificate = () => {
     }
   };
 
-  const handleDownload = async (certId) => {
+  useEffect(() => {
+    const queryId = searchParams.get('id');
+    if (queryId) {
+      setCertId(queryId);
+      verifyById(queryId);
+    }
+  }, [searchParams]);
+
+  const handleVerify = async (e) => {
+    e.preventDefault();
+    await verifyById(certId);
+  };
+
+  const handleDownload = async (certificateId) => {
     setDownloadLoading(true);
     try {
-      const token = localStorage.getItem('token');
-      const response = await fetch(`${API_BASE}/certificates/download/${certId}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const response = await fetch(`${API_BASE}/certificates/download/${encodeURIComponent(certificateId)}`);
 
       if (!response.ok) {
         let errMsg = 'Download failed. Please try again.';
@@ -61,9 +61,9 @@ const VerifyCertificate = () => {
         return;
       }
 
-      // Get filename from Content-Disposition or build from certId
+      // Get filename from Content-Disposition or build from certificateId
       const disposition = response.headers.get('Content-Disposition');
-      let filename = `Certificate_${certId}`;
+      let filename = `Certificate_${certificateId}`;
       if (disposition) {
         const match = disposition.match(/filename="?([^"]+)"?/);
         if (match) filename = match[1];
@@ -130,17 +130,12 @@ const VerifyCertificate = () => {
             transition={{ delay: 0.2 }}
             className="text-gray-400 text-lg max-w-xl mx-auto"
           >
-            {isAuthenticated
-              ? `Welcome, ${user?.fullName}! Enter a certificate ID to verify it.`
-              : 'Login or sign up to verify and view your certificates.'}
+            Enter a certificate ID below to verify its authenticity and download your official certificate.
           </motion.p>
         </div>
 
-        {/* Authenticated content only — non-authenticated users are redirected via useEffect */}
-        {isAuthenticated && (
-          <>
-            {/* Verification Form */}
-            <motion.div
+        {/* Public Verification Form */}
+        <motion.div
               initial={{ y: 20, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
               transition={{ delay: 0.3 }}
@@ -252,8 +247,6 @@ const VerifyCertificate = () => {
                 )}
               </AnimatePresence>
             </div>
-          </>
-        )}
       </div>
     </motion.div>
   );

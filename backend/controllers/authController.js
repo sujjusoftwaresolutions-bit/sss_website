@@ -210,10 +210,6 @@ const loginUser = async (req, res) => {
     });
 
     if (user && (await user.matchPassword(password))) {
-      if (!user.emailVerified || !user.phoneVerified) {
-        return res.status(401).json({ success: false, message: 'Please verify your account via OTP before logging in.' });
-      }
-
       res.json({
         success: true,
         token: generateToken(user._id),

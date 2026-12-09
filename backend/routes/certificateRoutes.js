@@ -7,7 +7,7 @@ const router = express.Router();
 
 router.post('/', protect, admin, upload.single('certificateFile'), createCertificate);
 router.get('/my-certificates', protect, getUserCertificates);
-router.get('/download/:id', protect, downloadCertificate);
-router.get('/:id', protect, getCertificateById);
+router.get('/download/:id', downloadCertificate);
+router.get('/:id', getCertificateById);
 
 module.exports = router;

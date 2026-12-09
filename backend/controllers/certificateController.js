@@ -3,9 +3,9 @@ const path = require('path');
 const fs = require('fs');
 const { uploadToCloudinary } = require('../middleware/uploadMiddleware');
 
-// @desc    Get certificate by ID — any logged-in user can verify
+// @desc    Get certificate by ID (public verification)
 // @route   GET /api/certificates/:id
-// @access  Private (must be logged in)
+// @access  Public
 const getCertificateById = async (req, res) => {
   try {
     const certId = req.params.id;
@@ -13,18 +13,6 @@ const getCertificateById = async (req, res) => {
 
     if (!certificate) {
       return res.status(404).json({ success: false, message: 'Certificate not found. Please check the ID and try again.' });
-    }
-
-    // Ownership check — admin can see all, user can only see their own or public certs
-    if (
-      certificate.userId &&
-      certificate.userId.toString() !== req.user.id &&
-      req.user.role !== 'admin'
-    ) {
-      return res.status(403).json({
-        success: false,
-        message: 'Unauthorized. This certificate does not belong to your account.',
-      });
     }
 
     res.json({ success: true, ...certificate.toObject() });
@@ -105,9 +93,9 @@ const createCertificate = async (req, res) => {
   }
 };
 
-// @desc    Download certificate file from Cloudinary URL
+// @desc    Download certificate file from Cloudinary URL (public)
 // @route   GET /api/certificates/download/:id
-// @access  Private
+// @access  Public
 const downloadCertificate = async (req, res) => {
   try {
     const certId = req.params.id;
@@ -115,18 +103,6 @@ const downloadCertificate = async (req, res) => {
 
     if (!certificate || !certificate.certificateURL) {
       return res.status(404).json({ success: false, message: 'Certificate file not found.' });
-    }
-
-    // Ownership check — admin can download any certificate, user can only download their own
-    if (
-      certificate.userId &&
-      certificate.userId.toString() !== req.user.id &&
-      req.user.role !== 'admin'
-    ) {
-      return res.status(403).json({
-        success: false,
-        message: 'Unauthorized. You do not have permission to download this certificate.',
-      });
     }
 
     const fileUrl = certificate.certificateURL;

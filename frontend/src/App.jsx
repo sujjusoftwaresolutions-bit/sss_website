@@ -35,6 +35,8 @@ function AnimatedRoutes() {
         <Route path="/contact" element={<Contact />} />
         <Route path="/internships" element={<Internships />} />
         <Route path="/join-now" element={<JoinNow />} />
+        <Route path="/verify-certificate" element={<VerifyCertificate />} />
+        <Route path="/verify" element={<VerifyCertificate />} />
         <Route path="/login" element={<Login />} />
         <Route path="/admin-signup" element={<AdminSignup />} />
 
@@ -42,8 +44,6 @@ function AnimatedRoutes() {
         {/* Protected Routes */}
         <Route element={<ProtectedRoute />}>
           <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/verify-certificate" element={<VerifyCertificate />} />
-          <Route path="/verify" element={<VerifyCertificate />} />
         </Route>
         
         {/* Admin Only Routes */}
