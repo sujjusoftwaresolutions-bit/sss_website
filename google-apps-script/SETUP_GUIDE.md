@@ -1,90 +1,88 @@
-# Automated Internship Offer Letter Setup Guide (Google Sheets + Google Docs + QR Verification)
+# Automated Internship Offer Letter Setup Guide (SUJJU HR AUTOMATION)
 
-This guide connects your **Google Sheet** and **Google Docs Offer Letter Template** directly to the SUJJU Software Solutions backend API and live verification page.
+This guide connects your existing Google Workspace setup directly to the SUJJU Software Solutions backend API and live verification portal (`https://sujjusoftwaresolutions.com/verify-certificate`) **without modifying your existing sheet layout or 2-page offer template**.
 
 ---
 
-## 1. Backend Environment Variables (Render / Namecheap cPanel)
+## 1. Existing Google Workspace Structure (Preserved As-Is)
 
-Generate a 64-character random hex secret locally:
+- **Main Folder:** `SUJJU HR AUTOMATION`
+  - `01_STUDENT_DATABASE` → **`SUJJU – Internship Offer Letter Management System`** (Google Sheet, tab **`Internships`**, 23 columns `A`–`W`)
+  - `02_OFFER_LETTER_TEMPLATE` → **`SUJJU – MASTER INTERNSHIP OFFER LETTER TEMPLATE`** (Google Docs, 2 pages)
+  - `03_GENERATED_OFFER_LETTERS` → Output folder for generated Google Docs & PDFs
+  - `04_VERIFICATION_RECORDS` → Optional archive/exports folder
+
+---
+
+## 2. Exact 23 Column Headings (`Internships` Tab, A–W)
+
+| Col | Exact Heading | Filled By | Docs Placeholder / Backend Mapping |
+| :---: | :--- | :--- | :--- |
+| A | `Intern Name` | Input (Required) | `{{INTERN_NAME}}` → `candidateName` |
+| B | `First Name` | Input (Auto-derived if blank) | `{{FIRST_NAME}}` |
+| C | `College / Institution` | Input | `{{INSTITUTION}}` → `collegeName` |
+| D | `Roll / Registration No.` | Input | `{{ROLL_NUMBER}}` → `rollNumber` |
+| E | `Email ID` | Input (Required) | `{{EMAIL}}` → `candidateEmail` |
+| F | `Phone Number` | Input | `{{PHONE}}` *(Doc only, never exposed publicly)* |
+| G | `Domain` | Input | `{{DOMAIN}}` → `domain` |
+| H | `Role` | Input (Required) | `{{ROLE}}` → `internshipRole` |
+| I | `Project` | Input | `{{PROJECT}}` |
+| J | `Joining Date` | Input (Required) | `{{JOINING_DATE}}` → `startDate` |
+| K | `End Date` | Input | `{{END_DATE}}` → `endDate` |
+| L | `Duration` | Input | `{{DURATION}}` → `duration` |
+| M | `Mode` | Input | `{{MODE}}` → `mode` (`Remote` / `On-site` / `Hybrid`) |
+| N | `Stipend` | Input | `{{STIPEND}}` → `stipend` |
+| O | `Mentor` | Input | `{{MENTOR}}` |
+| P | `Internship Purpose` | Input | `{{PURPOSE}}` |
+| Q | `Roles & Responsibilities` | Input | `{{RESPONSIBILITIES}}` |
+| R | `Offer ID` | Auto-filled (or custom) | `{{OFFER_ID}}` → `offerId` (`SSS-OFR-YYYY-XXXX`) |
+| S | `Issue Date` | Auto-filled (today if blank) | `{{ISSUE_DATE}}` → `issuedDate` |
+| T | `Status` | Preserved (`active` / `pending` / `revoked`) | `status` *(pending is never overwritten with active)* |
+| U | `QR Token Hash` | Auto-filled (SHA-256) | Matches MongoDB `verificationTokenHash` |
+| V | `PDF URL` | Auto-filled | `source.pdfUrl` |
+| W | `Google Doc URL` | Auto-filled | Drive link to generated Doc (`source.googleDocId`) |
+
+---
+
+## 3. Supported Google Docs Placeholders (All 20 Mapped)
+
+`{{OFFER_ID}}`, `{{ISSUE_DATE}}`, `{{INTERN_NAME}}`, `{{FIRST_NAME}}`, `{{INSTITUTION}}`, `{{ROLL_NUMBER}}`, `{{EMAIL}}`, `{{PHONE}}`, `{{DOMAIN}}`, `{{ROLE}}`, `{{PROJECT}}`, `{{JOINING_DATE}}`, `{{END_DATE}}`, `{{DURATION}}`, `{{MODE}}`, `{{STIPEND}}`, `{{MENTOR}}`, `{{PURPOSE}}`, `{{RESPONSIBILITIES}}`, and `{{QR_CODE}}` (inside the Page 1 Verification Portal table cell, replaced by a crisp 96×96 px QR code image).
+
+---
+
+## 4. Backend Environment Variables (When Ready to Go Live)
+
+Generate a 64-character random hex secret:
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-Add these variables to your backend environment (Render Dashboard -> Environment, or cPanel -> Setup Node.js App):
+Configure in Render Dashboard → Environment (or Namecheap cPanel → Setup Node.js App):
+- `OFFER_WEBHOOK_SECRET` = `<your generated 64-char secret>`
+- `OFFER_VERIFY_BASE_URL` = `https://sujjusoftwaresolutions.com/verify-certificate`
 
-| Variable | Value |
+---
+
+## 5. Install & Configure Apps Script
+
+1. Open **`SUJJU – Internship Offer Letter Management System`** → **Extensions → Apps Script**.
+2. Replace `Code.gs` with the full contents of `OfferLetterAutomation.gs` and save (`Ctrl + S`).
+3. Click **Project Settings (⚙️)** → **Script Properties** → **Add script property** for all 6 properties:
+
+| Property | Value |
 | :--- | :--- |
-| `OFFER_WEBHOOK_SECRET` | Your generated 64-char secret |
-| `OFFER_VERIFY_BASE_URL` | `https://sujjusoftwaresolutions.com/verify-certificate` *(or your live Netlify domain)* |
+| `API_BASE_URL` | `https://sss-website.onrender.com/api` |
+| `OFFER_WEBHOOK_SECRET` | *(exact same 64-char secret set on the backend)* |
+| `TEMPLATE_DOC_ID` | *(ID from `SUJJU – MASTER INTERNSHIP OFFER LETTER TEMPLATE` URL)* |
+| `OUTPUT_FOLDER_ID` | *(ID from `03_GENERATED_OFFER_LETTERS` Drive folder URL)* |
+| `SHEET_NAME` | `Internships` |
+| `AUTO_EMAIL_OFFER` | `false` *(change to `true` later if you want automatic Gmail sending)* |
+
+4. Reload your Google Sheet (`F5`) → click **SUJJU Offers → Generate Pending Offer Letters** to authorize Google Apps Script once (Advanced → Go to project → Allow).
 
 ---
 
-## 2. Google Sheet Columns (Row 1 Headers)
+## 6. Daily Workflow
 
-Create a Google Sheet with a tab named `Offers` and the exact Row 1 headers below:
-
-| Column | Header | Required | Notes |
-| :--- | :--- | :--- | :--- |
-| A | `Offer ID` | Auto-filled | Leave blank for auto `SSS-OFR-2026-0001` |
-| B | `Candidate Name` | Yes | Student full name |
-| C | `Candidate Email` | Yes | Student email |
-| D | `College Name` | Optional | College / Institution |
-| E | `Roll Number` | Optional | University Roll No |
-| F | `Internship Role` | Yes | e.g., `Full Stack Web Development Intern` |
-| G | `Domain` | Optional | e.g., `Web Development`, `AI & ML`, `Data Science` |
-| H | `Department` | Optional | e.g., `Engineering` |
-| I | `Duration` | Optional | e.g., `8 Weeks` |
-| J | `Mode` | Optional | `Remote`, `On-site`, or `Hybrid` |
-| K | `Stipend` | Optional | e.g., `Unpaid` or `₹5,000/month` |
-| L | `Start Date` | Yes | Date (YYYY-MM-DD) |
-| M | `End Date` | Optional | Date (YYYY-MM-DD) |
-| N | `Issued Date` | Auto-filled | Defaults to today |
-| O | `Status` | Auto-filled | `pending`, `active`, or `revoked` |
-| P | `Revoked Reason` | Optional | Shown publicly if revoked |
-| Q | `Verify URL` | Auto-filled | Official QR link (`https://sujjusoftwaresolutions.com/verify-certificate?...`) |
-| R | `PDF Link` | Auto-filled | Generated PDF Drive link |
-| S | `Synced At` | Auto-filled | Last backend sync timestamp |
-
----
-
-## 3. Google Docs Offer Letter Template Placeholders
-
-Design your official SUJJU Software Solutions offer letter in Google Docs and insert these placeholders wherever needed:
-
-- `{{OFFER_ID}}`
-- `{{CANDIDATE_NAME}}`
-- `{{CANDIDATE_EMAIL}}`
-- `{{COLLEGE_NAME}}`
-- `{{ROLL_NUMBER}}`
-- `{{INTERNSHIP_ROLE}}`
-- `{{DOMAIN}}`
-- `{{DEPARTMENT}}`
-- `{{DURATION}}`
-- `{{MODE}}`
-- `{{STIPEND}}`
-- `{{START_DATE}}`
-- `{{END_DATE}}`
-- `{{ISSUED_DATE}}`
-- `{{VERIFY_URL}}`
-- `{{QR_CODE}}` *(automatically replaced by a scannable 110×110px QR code image)*
-
-Copy the **Document ID** from the Google Docs URL (`https://docs.google.com/document/d/<TEMPLATE_DOC_ID>/edit`) and create a Drive folder for PDFs (`https://drive.google.com/drive/folders/<OUTPUT_FOLDER_ID>`).
-
----
-
-## 4. Install the Apps Script
-
-1. Open your Google Sheet → **Extensions → Apps Script**.
-2. Replace `Code.gs` with the full contents of `OfferLetterAutomation.gs`.
-3. Go to **Project Settings (gear icon) → Script Properties** and add:
-   - `API_BASE_URL` = `https://sss-website.onrender.com/api`
-   - `OFFER_WEBHOOK_SECRET` = *(exact same secret from Step 1)*
-   - `TEMPLATE_DOC_ID` = *(your Google Docs template ID)*
-   - `OUTPUT_FOLDER_ID` = *(your Google Drive folder ID)*
-   - `SHEET_NAME` = `Offers`
-   - `AUTO_EMAIL_OFFER` = `false` *(set to `true` to auto-email PDFs to students)*
-4. Reload your Google Sheet — a new **SUJJU Offers** menu appears in the toolbar:
-   - **Generate Pending Offer Letters**: Mints unique Offer ID + cryptographic QR token, generates PDF with embedded QR code, saves PDF in Drive, and writes links back to the Sheet.
-   - **Sync Status Changes (Active / Revoked)**: Pushes status edits from the Sheet to MongoDB.
-   - **Revoke Selected Row Offer**: Instantly revokes the highlighted offer on the live website.
+- **Generate offers:** Fill a new row (`A`–`Q`, leave `R` blank for auto Offer ID, set `T` to `pending` or `active` or blank for `active`), then click **SUJJU Offers → Generate Pending Offer Letters**.
+- **Activate or revoke offers:** Either edit Column `T` (`active` / `pending` / `revoked`) and click **SUJJU Offers → Sync Status Changes**, or select any row and click **SUJJU Offers → Revoke Selected Row Offer**.

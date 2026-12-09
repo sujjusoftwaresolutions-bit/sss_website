@@ -1,44 +1,55 @@
 /**
  * SUJJU Software Solutions — Automated Internship Offer Letter Generator & Verifier
  *
- * Connects Google Sheets + Google Docs Template + QR Code + SUJJU Backend API.
+ * Tailored to the existing Google Workspace setup:
+ *   Google Sheet : SUJJU – Internship Offer Letter Management System
+ *   Tab Name     : Internships (23 columns, A to W — preserved untouched)
+ *   Google Doc   : SUJJU – MASTER INTERNSHIP OFFER LETTER TEMPLATE (20 placeholders)
+ *   Output Folder: 03_GENERATED_OFFER_LETTERS
  *
  * Configure Script Properties (Project Settings -> Script Properties):
  *   API_BASE_URL         = https://sss-website.onrender.com/api
  *   OFFER_WEBHOOK_SECRET = <same 64-char secret set in Render / cPanel .env>
- *   TEMPLATE_DOC_ID      = <Google Docs Offer Letter Template ID>
- *   OUTPUT_FOLDER_ID     = <Google Drive Folder ID for generated PDFs>
- *   SHEET_NAME           = Offers          (optional, defaults to active sheet)
- *   AUTO_EMAIL_OFFER     = false           (optional: 'true' to auto-email PDFs via Gmail)
+ *   TEMPLATE_DOC_ID      = <ID of SUJJU – MASTER INTERNSHIP OFFER LETTER TEMPLATE>
+ *   OUTPUT_FOLDER_ID     = <ID of 03_GENERATED_OFFER_LETTERS folder>
+ *   SHEET_NAME           = Internships
+ *   AUTO_EMAIL_OFFER     = false   (set to 'true' to auto-email PDFs to interns)
  */
 
+// Exact 23 column headings (A to W) in the "Internships" tab
 const COLS = {
-  OFFER_ID: 'Offer ID',
-  CANDIDATE_NAME: 'Candidate Name',
-  CANDIDATE_EMAIL: 'Candidate Email',
-  COLLEGE_NAME: 'College Name',
-  ROLL_NUMBER: 'Roll Number',
-  INTERNSHIP_ROLE: 'Internship Role',
-  DOMAIN: 'Domain',
-  DEPARTMENT: 'Department',
-  DURATION: 'Duration',
-  MODE: 'Mode',
-  STIPEND: 'Stipend',
-  START_DATE: 'Start Date',
-  END_DATE: 'End Date',
-  ISSUED_DATE: 'Issued Date',
-  STATUS: 'Status',
-  REVOKED_REASON: 'Revoked Reason',
-  VERIFY_URL: 'Verify URL',
-  PDF_LINK: 'PDF Link',
-  SYNCED_AT: 'Synced At',
+  INTERN_NAME: 'Intern Name',                   // A
+  FIRST_NAME: 'First Name',                     // B
+  INSTITUTION: 'College / Institution',         // C
+  ROLL_NUMBER: 'Roll / Registration No.',       // D
+  EMAIL: 'Email ID',                            // E
+  PHONE: 'Phone Number',                        // F
+  DOMAIN: 'Domain',                             // G
+  ROLE: 'Role',                                 // H
+  PROJECT: 'Project',                           // I
+  JOINING_DATE: 'Joining Date',                 // J
+  END_DATE: 'End Date',                         // K
+  DURATION: 'Duration',                         // L
+  MODE: 'Mode',                                 // M
+  STIPEND: 'Stipend',                           // N
+  MENTOR: 'Mentor',                             // O
+  PURPOSE: 'Internship Purpose',                // P
+  RESPONSIBILITIES: 'Roles & Responsibilities', // Q
+  OFFER_ID: 'Offer ID',                         // R
+  ISSUE_DATE: 'Issue Date',                     // S
+  STATUS: 'Status',                             // T
+  QR_TOKEN_HASH: 'QR Token Hash',               // U
+  PDF_URL: 'PDF URL',                           // V
+  GOOGLE_DOC_URL: 'Google Doc URL',             // W
 };
+
+const ALLOWED_STATUSES = ['pending', 'active', 'revoked'];
 
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('SUJJU Offers')
     .addItem('Generate Pending Offer Letters', 'generatePendingOfferLetters')
-    .addItem('Sync Status Changes (Active / Revoked)', 'syncAllStatuses')
+    .addItem('Sync Status Changes (Active / Pending / Revoked)', 'syncAllStatuses')
     .addSeparator()
     .addItem('Revoke Selected Row Offer', 'revokeSelectedRowOffer')
     .addToUi();
@@ -50,7 +61,7 @@ function getConfig_() {
   const webhookSecret = props.getProperty('OFFER_WEBHOOK_SECRET') || '';
   const templateDocId = props.getProperty('TEMPLATE_DOC_ID') || '';
   const outputFolderId = props.getProperty('OUTPUT_FOLDER_ID') || '';
-  const sheetName = props.getProperty('SHEET_NAME') || '';
+  const sheetName = props.getProperty('SHEET_NAME') || 'Internships';
   const autoEmail = (props.getProperty('AUTO_EMAIL_OFFER') || 'false').toLowerCase() === 'true';
 
   if (!apiBaseUrl || !webhookSecret) {
@@ -69,12 +80,32 @@ function getTargetSheet_(sheetName) {
 }
 
 function getHeaderMap_(sheet) {
-  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  const lastCol = sheet.getLastColumn();
+  if (lastCol < 1) return {};
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
   const map = {};
   headers.forEach(function (h, idx) {
-    if (h) map[String(h).trim()] = idx; // 0-based
+    if (h) map[String(h).trim()] = idx; // 0-based index
   });
   return map;
+}
+
+function readCell_(row, headerMap, headerName) {
+  const idx = headerMap[headerName];
+  if (idx === undefined) return '';
+  const val = row[idx];
+  return val === null || val === undefined ? '' : val;
+}
+
+function readText_(row, headerMap, headerName) {
+  return String(readCell_(row, headerMap, headerName)).trim();
+}
+
+function writeCell_(sheet, rowNum, headerMap, headerName, value) {
+  const idx = headerMap[headerName];
+  if (idx !== undefined) {
+    sheet.getRange(rowNum, idx + 1).setValue(value);
+  }
 }
 
 function formatDateIso_(val) {
@@ -82,14 +113,57 @@ function formatDateIso_(val) {
   if (val instanceof Date) {
     return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
   }
-  return String(val).trim();
+  const str = String(val).trim();
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    return Utilities.formatDate(parsed, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  }
+  return str;
 }
 
 function formatDateHuman_(val) {
   if (!val) return '';
   const d = val instanceof Date ? val : new Date(val);
-  if (isNaN(d.getTime())) return String(val);
+  if (isNaN(d.getTime())) return String(val).trim();
   return Utilities.formatDate(d, Session.getScriptTimeZone(), 'dd MMM yyyy');
+}
+
+function deriveFirstName_(explicitFirstName, fullName) {
+  if (explicitFirstName && String(explicitFirstName).trim()) {
+    return String(explicitFirstName).trim();
+  }
+  const parts = String(fullName || '').trim().split(/\s+/);
+  return parts[0] || '';
+}
+
+function normalizeModeForBackend_(rawMode) {
+  const m = String(rawMode || '').trim().toLowerCase();
+  if (m === 'hybrid') return 'Hybrid';
+  if (m === 'on-site' || m === 'onsite' || m === 'on site' || m === 'in-office' || m === 'offline') {
+    return 'On-site';
+  }
+  return 'Remote';
+}
+
+function normalizeStatus_(rawStatus) {
+  const s = String(rawStatus || '').trim().toLowerCase();
+  if (ALLOWED_STATUSES.indexOf(s) !== -1) return s;
+  return 'active';
+}
+
+function sha256Hex_(input) {
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(input), Utilities.Charset.UTF_8);
+  return bytes
+    .map(function (b) {
+      const hex = (b < 0 ? b + 256 : b).toString(16);
+      return hex.length === 1 ? '0' + hex : hex;
+    })
+    .join('');
+}
+
+function escapeReplacement_(val) {
+  // Prevent "$" in stipends or text from being treated as regex backreferences by Google Docs replaceText
+  return String(val === null || val === undefined ? '' : val).replace(/\$/g, '$$$$');
 }
 
 function apiRequest_(url, method, payload, webhookSecret) {
@@ -119,83 +193,118 @@ function apiRequest_(url, method, payload, webhookSecret) {
   return json;
 }
 
-function insertQrCodeIntoDoc_(body, verifyUrl) {
+/**
+ * Replaces {{QR_CODE}} inside the Verification Portal table cell on Page 1
+ * (also safely checks body, header, and footer) without disturbing the 2-page layout.
+ */
+function insertQrCodeIntoDoc_(doc, verifyUrl) {
   const qrEndpoint =
-    'https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=6&data=' +
+    'https://api.qrserver.com/v1/create-qr-code/?size=240x240&ecc=M&margin=4&data=' +
     encodeURIComponent(verifyUrl);
-  const qrBlob = UrlFetchApp.fetch(qrEndpoint).getBlob().setName('offer-qr.png');
-
-  const found = body.findText('\\{\\{QR_CODE\\}\\}');
-  if (found) {
-    const element = found.getElement();
-    const parent = element.getParent();
-    element.asText().replaceText('\\{\\{QR_CODE\\}\\}', '');
-    const img = parent.asParagraph().appendInlineImage(qrBlob);
-    img.setWidth(110);
-    img.setHeight(110);
-  } else {
-    const p = body.appendParagraph('Scan to verify authenticity:');
-    const img = p.appendInlineImage(qrBlob);
-    img.setWidth(110);
-    img.setHeight(110);
+  const qrResp = UrlFetchApp.fetch(qrEndpoint, { muteHttpExceptions: true });
+  if (qrResp.getResponseCode() !== 200) {
+    throw new Error('Failed to fetch QR code image (HTTP ' + qrResp.getResponseCode() + ').');
   }
+  const qrBlob = qrResp.getBlob().setName('offer-qr.png');
+
+  const containers = [doc.getBody(), doc.getHeader(), doc.getFooter()].filter(Boolean);
+  for (let c = 0; c < containers.length; c++) {
+    const found = containers[c].findText('\\{\\{QR_CODE\\}\\}');
+    if (found) {
+      const element = found.getElement();
+      const parent = element.getParent();
+      element.asText().replaceText('\\{\\{QR_CODE\\}\\}', '');
+
+      let img;
+      const parentType = parent.getType();
+      if (parentType === DocumentApp.ElementType.PARAGRAPH) {
+        img = parent.asParagraph().appendInlineImage(qrBlob);
+      } else if (parentType === DocumentApp.ElementType.LIST_ITEM) {
+        img = parent.asListItem().appendInlineImage(qrBlob);
+      } else {
+        img = doc.getBody().appendParagraph('').appendInlineImage(qrBlob);
+      }
+      // 96x96 px fits cleanly inside the Page 1 Verification Portal table cell
+      img.setWidth(96);
+      img.setHeight(96);
+      return;
+    }
+  }
+
+  // Fallback only if {{QR_CODE}} is absent from template
+  const fallbackImg = doc.getBody().appendParagraph('').appendInlineImage(qrBlob);
+  fallbackImg.setWidth(96);
+  fallbackImg.setHeight(96);
 }
 
-function generateDocAndPdf_(config, offerData, verifyUrl) {
+/**
+ * Copies the Master Google Docs template into 03_GENERATED_OFFER_LETTERS,
+ * fills all 20 placeholders + QR code, exports PDF, and keeps BOTH the Google Doc and PDF.
+ */
+function generateDocAndPdf_(config, docFields, verifyUrl) {
   if (!config.templateDocId || !config.outputFolderId) {
-    return { googleDocId: '', pdfUrl: '' };
+    throw new Error('Missing TEMPLATE_DOC_ID or OUTPUT_FOLDER_ID in Script Properties.');
   }
 
   const templateFile = DriveApp.getFileById(config.templateDocId);
   const outputFolder = DriveApp.getFolderById(config.outputFolderId);
-  const safeName = (offerData.candidateName || 'Candidate').replace(/[^\w\s-]/g, '').trim();
-  const fileBaseName = offerData.offerId + '_' + safeName.replace(/\s+/g, '_');
+  const safeName = (docFields.internName || 'Intern').replace(/[^\w\s-]/g, '').trim();
+  const fileBaseName = docFields.offerId + '_' + safeName.replace(/\s+/g, '_');
 
   const copyFile = templateFile.makeCopy(fileBaseName, outputFolder);
   const doc = DocumentApp.openById(copyFile.getId());
   const body = doc.getBody();
 
+  // All 20 exact placeholders in SUJJU – MASTER INTERNSHIP OFFER LETTER TEMPLATE
   const replacements = {
-    '{{OFFER_ID}}': offerData.offerId,
-    '{{CANDIDATE_NAME}}': offerData.candidateName,
-    '{{CANDIDATE_EMAIL}}': offerData.candidateEmail,
-    '{{COLLEGE_NAME}}': offerData.collegeName || '',
-    '{{ROLL_NUMBER}}': offerData.rollNumber || '',
-    '{{INTERNSHIP_ROLE}}': offerData.internshipRole,
-    '{{DOMAIN}}': offerData.domain || 'Software Development',
-    '{{DEPARTMENT}}': offerData.department || '',
-    '{{DURATION}}': offerData.duration || '',
-    '{{MODE}}': offerData.mode || 'Remote',
-    '{{STIPEND}}': offerData.stipend || 'Unpaid',
-    '{{START_DATE}}': formatDateHuman_(offerData.startDate),
-    '{{END_DATE}}': formatDateHuman_(offerData.endDate),
-    '{{ISSUED_DATE}}': formatDateHuman_(offerData.issuedDate || new Date()),
-    '{{VERIFY_URL}}': verifyUrl,
+    '{{OFFER_ID}}': docFields.offerId,
+    '{{ISSUE_DATE}}': formatDateHuman_(docFields.issueDate),
+    '{{INTERN_NAME}}': docFields.internName,
+    '{{FIRST_NAME}}': docFields.firstName,
+    '{{INSTITUTION}}': docFields.institution,
+    '{{ROLL_NUMBER}}': docFields.rollNumber,
+    '{{EMAIL}}': docFields.email,
+    '{{PHONE}}': docFields.phone,
+    '{{DOMAIN}}': docFields.domain,
+    '{{ROLE}}': docFields.role,
+    '{{PROJECT}}': docFields.project,
+    '{{JOINING_DATE}}': formatDateHuman_(docFields.joiningDate),
+    '{{END_DATE}}': formatDateHuman_(docFields.endDate),
+    '{{DURATION}}': docFields.duration,
+    '{{MODE}}': docFields.modeDisplay,
+    '{{STIPEND}}': docFields.stipend,
+    '{{MENTOR}}': docFields.mentor,
+    '{{PURPOSE}}': docFields.purpose,
+    '{{RESPONSIBILITIES}}': docFields.responsibilities,
   };
 
+  const sections = [body, doc.getHeader(), doc.getFooter()].filter(Boolean);
   Object.keys(replacements).forEach(function (placeholder) {
-    const escaped = placeholder.replace(/[{}]/g, '\\$&');
-    body.replaceText(escaped, replacements[placeholder]);
+    const escapedKey = placeholder.replace(/[{}]/g, '\\$&');
+    const safeVal = escapeReplacement_(replacements[placeholder]);
+    sections.forEach(function (section) {
+      section.replaceText(escapedKey, safeVal);
+    });
   });
 
-  insertQrCodeIntoDoc_(body, verifyUrl);
+  insertQrCodeIntoDoc_(doc, verifyUrl);
   doc.saveAndClose();
 
   const pdfBlob = copyFile.getAs('application/pdf').setName(fileBaseName + '.pdf');
   const pdfFile = outputFolder.createFile(pdfBlob);
 
-  // Clean up editable working copy (keep PDF in Drive)
-  copyFile.setTrashed(true);
-
   return {
-    googleDocId: pdfFile.getId(),
+    googleDocId: copyFile.getId(),
+    googleDocUrl: copyFile.getUrl(),
+    pdfFileId: pdfFile.getId(),
     pdfUrl: pdfFile.getUrl(),
     pdfBlob: pdfBlob,
   };
 }
 
 /**
- * Generates offer letters for all rows missing a PDF Link (or Verify URL).
+ * Generates offer letters for all eligible rows in "Internships" that do not yet have a PDF URL or QR Token Hash.
+ * Preserves "pending" status instead of overwriting it with "active".
  */
 function generatePendingOfferLetters() {
   const config = getConfig_();
@@ -205,63 +314,105 @@ function generatePendingOfferLetters() {
   const lastRow = sheet.getLastRow();
 
   if (lastRow < 2) {
-    SpreadsheetApp.getUi().alert('No candidate rows found.');
+    SpreadsheetApp.getUi().alert('No intern rows found in "' + sheet.getName() + '".');
+    return;
+  }
+
+  // Verify core required column headings exist in Row 1
+  const requiredHeaders = [COLS.INTERN_NAME, COLS.EMAIL, COLS.ROLE, COLS.JOINING_DATE, COLS.OFFER_ID, COLS.STATUS];
+  const missingHeaders = requiredHeaders.filter(function (hdr) {
+    return h[hdr] === undefined;
+  });
+  if (missingHeaders.length > 0) {
+    SpreadsheetApp.getUi().alert(
+      'Missing expected column header(s) in "' + sheet.getName() + '":\n' + missingHeaders.join(', ')
+    );
     return;
   }
 
   const values = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
   let processed = 0;
+  let skipped = 0;
   const errors = [];
 
   for (let i = 0; i < values.length; i++) {
     const rowNum = i + 2;
     const row = values[i];
 
-    const candidateName = h[COLS.CANDIDATE_NAME] !== undefined ? String(row[h[COLS.CANDIDATE_NAME]] || '').trim() : '';
-    const candidateEmail = h[COLS.CANDIDATE_EMAIL] !== undefined ? String(row[h[COLS.CANDIDATE_EMAIL]] || '').trim() : '';
-    const internshipRole = h[COLS.INTERNSHIP_ROLE] !== undefined ? String(row[h[COLS.INTERNSHIP_ROLE]] || '').trim() : '';
-    const startDate = h[COLS.START_DATE] !== undefined ? formatDateIso_(row[h[COLS.START_DATE]]) : '';
-    const existingVerifyUrl = h[COLS.VERIFY_URL] !== undefined ? String(row[h[COLS.VERIFY_URL]] || '').trim() : '';
+    const internName = readText_(row, h, COLS.INTERN_NAME);
+    const email = readText_(row, h, COLS.EMAIL);
+    const role = readText_(row, h, COLS.ROLE);
+    const joiningDateRaw = readCell_(row, h, COLS.JOINING_DATE);
+    const joiningDateIso = formatDateIso_(joiningDateRaw);
 
-    if (!candidateName || !candidateEmail || !internshipRole || !startDate) {
+    const existingPdfUrl = readText_(row, h, COLS.PDF_URL);
+    const existingTokenHash = readText_(row, h, COLS.QR_TOKEN_HASH);
+    const rawStatusCell = readText_(row, h, COLS.STATUS);
+
+    if (!internName || !email || !role || !joiningDateIso) {
       continue; // Incomplete row
     }
-    if (existingVerifyUrl) {
-      continue; // Already generated
+    if (existingPdfUrl || existingTokenHash) {
+      skipped++;
+      continue; // Already generated & registered
+    }
+    if (rawStatusCell.toLowerCase() === 'revoked') {
+      skipped++;
+      continue; // Never generate an offer for an already-revoked row
     }
 
     try {
-      const existingOfferId = h[COLS.OFFER_ID] !== undefined ? String(row[h[COLS.OFFER_ID]] || '').trim() : '';
-      const issuedDate = h[COLS.ISSUED_DATE] !== undefined ? formatDateIso_(row[h[COLS.ISSUED_DATE]]) : formatDateIso_(new Date());
+      const existingOfferId = readText_(row, h, COLS.OFFER_ID);
 
-      // Guard against duplicate Offer IDs within the sheet itself
+      // Guard against duplicate Offer IDs within the sheet
       if (existingOfferId) {
         const duplicateInSheet = values.some(function (otherRow, otherIdx) {
           if (otherIdx === i) return false;
-          const otherId = h[COLS.OFFER_ID] !== undefined ? String(otherRow[h[COLS.OFFER_ID]] || '').trim().toUpperCase() : '';
+          const otherId = readText_(otherRow, h, COLS.OFFER_ID).toUpperCase();
           return otherId && otherId === existingOfferId.toUpperCase();
         });
         if (duplicateInSheet) {
-          throw new Error('Duplicate Offer ID in sheet: ' + existingOfferId);
+          throw new Error('Duplicate Offer ID found in sheet: ' + existingOfferId);
         }
       }
 
-      const payload = {
+      const firstName = deriveFirstName_(readText_(row, h, COLS.FIRST_NAME), internName);
+      const institution = readText_(row, h, COLS.INSTITUTION);
+      const rollNumber = readText_(row, h, COLS.ROLL_NUMBER);
+      const phone = readText_(row, h, COLS.PHONE);
+      const domain = readText_(row, h, COLS.DOMAIN) || 'Software Development';
+      const project = readText_(row, h, COLS.PROJECT);
+      const endDateRaw = readCell_(row, h, COLS.END_DATE);
+      const endDateIso = formatDateIso_(endDateRaw);
+      const duration = readText_(row, h, COLS.DURATION);
+      const modeDisplay = readText_(row, h, COLS.MODE) || 'Remote';
+      const stipend = readText_(row, h, COLS.STIPEND) || 'Unpaid';
+      const mentor = readText_(row, h, COLS.MENTOR);
+      const purpose = readText_(row, h, COLS.PURPOSE);
+      const responsibilities = readText_(row, h, COLS.RESPONSIBILITIES);
+
+      const issueDateRaw = readCell_(row, h, COLS.ISSUE_DATE);
+      const issueDateObj = issueDateRaw ? new Date(issueDateRaw) : new Date();
+      const issueDateIso = formatDateIso_(issueDateObj);
+
+      // Preserve explicit "pending" status instead of overwriting it with "active"
+      const requestedStatus = rawStatusCell ? normalizeStatus_(rawStatusCell) : 'active';
+
+      const backendPayload = {
         offerId: existingOfferId || undefined,
-        candidateName: candidateName,
-        candidateEmail: candidateEmail,
-        collegeName: h[COLS.COLLEGE_NAME] !== undefined ? String(row[h[COLS.COLLEGE_NAME]] || '').trim() : '',
-        rollNumber: h[COLS.ROLL_NUMBER] !== undefined ? String(row[h[COLS.ROLL_NUMBER]] || '').trim() : '',
-        internshipRole: internshipRole,
-        domain: h[COLS.DOMAIN] !== undefined ? String(row[h[COLS.DOMAIN]] || 'Software Development').trim() : 'Software Development',
-        department: h[COLS.DEPARTMENT] !== undefined ? String(row[h[COLS.DEPARTMENT]] || '').trim() : '',
-        duration: h[COLS.DURATION] !== undefined ? String(row[h[COLS.DURATION]] || '').trim() : '',
-        mode: h[COLS.MODE] !== undefined ? String(row[h[COLS.MODE]] || 'Remote').trim() : 'Remote',
-        stipend: h[COLS.STIPEND] !== undefined ? String(row[h[COLS.STIPEND]] || 'Unpaid').trim() : 'Unpaid',
-        startDate: startDate,
-        endDate: h[COLS.END_DATE] !== undefined ? formatDateIso_(row[h[COLS.END_DATE]]) : null,
-        issuedDate: issuedDate || formatDateIso_(new Date()),
-        status: h[COLS.STATUS] !== undefined ? String(row[h[COLS.STATUS]] || 'active').trim().toLowerCase() : 'active',
+        candidateName: internName,
+        candidateEmail: email,
+        collegeName: institution,
+        rollNumber: rollNumber,
+        internshipRole: role,
+        domain: domain,
+        duration: duration,
+        mode: normalizeModeForBackend_(modeDisplay),
+        stipend: stipend,
+        startDate: joiningDateIso,
+        endDate: endDateIso || null,
+        issuedDate: issueDateIso,
+        status: requestedStatus,
         source: {
           sheetId: ssId,
           sheetRowNumber: rowNum,
@@ -269,56 +420,98 @@ function generatePendingOfferLetters() {
       };
 
       // 1) Mint Offer ID + Cryptographic QR Token on SUJJU Backend
-      const syncResult = apiRequest_(config.apiBaseUrl + '/offers/sync', 'post', payload, config.webhookSecret);
+      const syncResult = apiRequest_(
+        config.apiBaseUrl + '/offers/sync',
+        'post',
+        backendPayload,
+        config.webhookSecret
+      );
       const offerId = syncResult.offerId;
       const verifyUrl = syncResult.verifyUrl;
+      const rawToken = syncResult.verificationToken;
+      const persistedStatus = (syncResult.offer && syncResult.offer.status) || requestedStatus;
 
-      // 2) Generate Offer Letter PDF with embedded QR Code from Google Docs Template
-      const docResult = generateDocAndPdf_(config, Object.assign({}, payload, { offerId: offerId }), verifyUrl);
-
-      // 3) Save generated PDF traceability back to backend if PDF was created
-      if (docResult.pdfUrl) {
-        apiRequest_(
-          config.apiBaseUrl + '/offers/sync',
-          'post',
-          Object.assign({}, payload, {
-            offerId: offerId,
-            source: {
-              sheetId: ssId,
-              sheetRowNumber: rowNum,
-              googleDocId: docResult.googleDocId,
-              pdfUrl: docResult.pdfUrl,
-            },
-          }),
-          config.webhookSecret
+      if (!verifyUrl || !rawToken) {
+        throw new Error(
+          'Backend did not return a fresh verification token (Offer ID ' +
+            offerId +
+            ' may already exist in MongoDB).'
         );
       }
 
-      // 4) Write Offer ID, Status, Verify URL, PDF Link, Synced At back to Sheet
-      if (h[COLS.OFFER_ID] !== undefined) sheet.getRange(rowNum, h[COLS.OFFER_ID] + 1).setValue(offerId);
-      if (h[COLS.STATUS] !== undefined) sheet.getRange(rowNum, h[COLS.STATUS] + 1).setValue('active');
-      if (h[COLS.ISSUED_DATE] !== undefined && !row[h[COLS.ISSUED_DATE]]) {
-        sheet.getRange(rowNum, h[COLS.ISSUED_DATE] + 1).setValue(new Date());
-      }
-      if (h[COLS.VERIFY_URL] !== undefined) sheet.getRange(rowNum, h[COLS.VERIFY_URL] + 1).setValue(verifyUrl);
-      if (h[COLS.PDF_LINK] !== undefined && docResult.pdfUrl) {
-        sheet.getRange(rowNum, h[COLS.PDF_LINK] + 1).setValue(docResult.pdfUrl);
-      }
-      if (h[COLS.SYNCED_AT] !== undefined) {
-        sheet.getRange(rowNum, h[COLS.SYNCED_AT] + 1).setValue(new Date());
-      }
+      const tokenHash = sha256Hex_(rawToken);
 
-      // 5) Optional: Auto-email PDF Offer Letter to Candidate
-      if (config.autoEmail && docResult.pdfBlob) {
+      // 2) Fill Master Google Docs Template + Embed QR Code + Export PDF into 03_GENERATED_OFFER_LETTERS
+      const docResult = generateDocAndPdf_(
+        config,
+        {
+          offerId: offerId,
+          issueDate: issueDateObj,
+          internName: internName,
+          firstName: firstName,
+          institution: institution,
+          rollNumber: rollNumber,
+          email: email,
+          phone: phone,
+          domain: domain,
+          role: role,
+          project: project,
+          joiningDate: joiningDateRaw,
+          endDate: endDateRaw,
+          duration: duration,
+          modeDisplay: modeDisplay,
+          stipend: stipend,
+          mentor: mentor,
+          purpose: purpose,
+          responsibilities: responsibilities,
+        },
+        verifyUrl
+      );
+
+      // 3) Sync generated PDF URL & Google Doc ID back to SUJJU Backend (keeps same QR token)
+      apiRequest_(
+        config.apiBaseUrl + '/offers/sync',
+        'post',
+        Object.assign({}, backendPayload, {
+          offerId: offerId,
+          status: persistedStatus,
+          source: {
+            sheetId: ssId,
+            sheetRowNumber: rowNum,
+            googleDocId: docResult.googleDocId,
+            pdfUrl: docResult.pdfUrl,
+          },
+        }),
+        config.webhookSecret
+      );
+
+      // 4) Write outputs back to their exact existing columns (preserving all formatting)
+      writeCell_(sheet, rowNum, h, COLS.OFFER_ID, offerId);
+      if (!issueDateRaw) {
+        writeCell_(sheet, rowNum, h, COLS.ISSUE_DATE, issueDateObj);
+      }
+      if (!readText_(row, h, COLS.FIRST_NAME) && firstName) {
+        writeCell_(sheet, rowNum, h, COLS.FIRST_NAME, firstName);
+      }
+      // Preserve pending/active status accurately — never force pending -> active
+      writeCell_(sheet, rowNum, h, COLS.STATUS, persistedStatus);
+      writeCell_(sheet, rowNum, h, COLS.QR_TOKEN_HASH, tokenHash);
+      writeCell_(sheet, rowNum, h, COLS.PDF_URL, docResult.pdfUrl);
+      writeCell_(sheet, rowNum, h, COLS.GOOGLE_DOC_URL, docResult.googleDocUrl);
+
+      // 5) Optional: Auto-email PDF Offer Letter (only when AUTO_EMAIL_OFFER = 'true' and status is active)
+      if (config.autoEmail && persistedStatus === 'active' && docResult.pdfBlob) {
         MailApp.sendEmail({
-          to: candidateEmail,
+          to: email,
           subject: 'Internship Offer Letter (' + offerId + ') — SUJJU Software Solutions',
           body:
             'Dear ' +
-            candidateName +
+            firstName +
             ',\n\nCongratulations! Please find attached your official Internship Offer Letter for the role of ' +
-            internshipRole +
-            ' at SUJJU Software Solutions.\n\nOffer ID: ' +
+            role +
+            ' (' +
+            domain +
+            ') at SUJJU Software Solutions.\n\nOffer ID: ' +
             offerId +
             '\nVerify online: ' +
             verifyUrl +
@@ -337,12 +530,14 @@ function generatePendingOfferLetters() {
     'Processed ' +
     processed +
     ' offer letter(s).' +
+    (skipped ? '\nSkipped ' + skipped + ' already-generated/revoked row(s).' : '') +
     (errors.length ? '\n\nErrors:\n' + errors.join('\n') : '');
   SpreadsheetApp.getUi().alert(summary);
 }
 
 /**
- * Syncs Active / Revoked status from the sheet to the SUJJU Backend for all rows with an Offer ID.
+ * Syncs Status (active / pending / revoked) from Column T to the SUJJU Backend
+ * for all rows in "Internships" that have an Offer ID in Column R.
  */
 function syncAllStatuses() {
   const config = getConfig_();
@@ -358,22 +553,18 @@ function syncAllStatuses() {
   for (let i = 0; i < values.length; i++) {
     const rowNum = i + 2;
     const row = values[i];
-    const offerId = h[COLS.OFFER_ID] !== undefined ? String(row[h[COLS.OFFER_ID]] || '').trim() : '';
-    const status = h[COLS.STATUS] !== undefined ? String(row[h[COLS.STATUS]] || '').trim().toLowerCase() : '';
-    const reason = h[COLS.REVOKED_REASON] !== undefined ? String(row[h[COLS.REVOKED_REASON]] || '').trim() : '';
+    const offerId = readText_(row, h, COLS.OFFER_ID);
+    const status = readText_(row, h, COLS.STATUS).toLowerCase();
 
-    if (!offerId || (status !== 'active' && status !== 'revoked' && status !== 'pending')) continue;
+    if (!offerId || ALLOWED_STATUSES.indexOf(status) === -1) continue;
 
     try {
       apiRequest_(
         config.apiBaseUrl + '/offers/' + encodeURIComponent(offerId) + '/status',
         'patch',
-        { status: status, revokedReason: reason },
+        { status: status },
         config.webhookSecret
       );
-      if (h[COLS.SYNCED_AT] !== undefined) {
-        sheet.getRange(rowNum, h[COLS.SYNCED_AT] + 1).setValue(new Date());
-      }
       updated++;
     } catch (err) {
       errors.push('Row ' + rowNum + ' (' + offerId + '): ' + err.message);
@@ -386,20 +577,28 @@ function syncAllStatuses() {
 }
 
 /**
- * Immediately revokes the offer in the currently active row.
+ * Immediately revokes the offer in the currently selected row on the SUJJU backend
+ * and updates Column T ("Status") to "revoked".
  */
 function revokeSelectedRowOffer() {
   const config = getConfig_();
   const sheet = getTargetSheet_(config.sheetName);
   const ui = SpreadsheetApp.getUi();
   const rowNum = sheet.getActiveCell().getRow();
+
   if (rowNum < 2) {
-    ui.alert('Please select a candidate row (row 2 or below).');
+    ui.alert('Please select an intern row (row 2 or below).');
     return;
   }
 
   const h = getHeaderMap_(sheet);
-  const offerId = String(sheet.getRange(rowNum, h[COLS.OFFER_ID] + 1).getValue() || '').trim();
+  const offerIdIdx = h[COLS.OFFER_ID];
+  if (offerIdIdx === undefined) {
+    ui.alert('Could not find the "' + COLS.OFFER_ID + '" column.');
+    return;
+  }
+
+  const offerId = String(sheet.getRange(rowNum, offerIdIdx + 1).getValue() || '').trim();
   if (!offerId) {
     ui.alert('Selected row does not have an Offer ID yet.');
     return;
@@ -416,9 +615,6 @@ function revokeSelectedRowOffer() {
     config.webhookSecret
   );
 
-  if (h[COLS.STATUS] !== undefined) sheet.getRange(rowNum, h[COLS.STATUS] + 1).setValue('revoked');
-  if (h[COLS.REVOKED_REASON] !== undefined) sheet.getRange(rowNum, h[COLS.REVOKED_REASON] + 1).setValue(reason);
-  if (h[COLS.SYNCED_AT] !== undefined) sheet.getRange(rowNum, h[COLS.SYNCED_AT] + 1).setValue(new Date());
-
-  ui.alert('Offer ' + offerId + ' has been revoked and updated live on the website.');
+  writeCell_(sheet, rowNum, h, COLS.STATUS, 'revoked');
+  ui.alert('Offer ' + offerId + ' has been revoked in the live SUJJU verification registry.');
 }
