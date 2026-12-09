@@ -65,7 +65,7 @@ app.use(cors({
     }
   },
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'X-Webhook-Secret'],
   credentials: true,
 }));
 
@@ -92,10 +92,19 @@ const contactLimiter = rateLimit({
   message: { success: false, message: 'Too many messages sent. Please try again later.' },
 });
 
+const offerVerifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 40, // Prevent automated Offer ID enumeration while allowing normal verification
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, verificationStatus: 'invalid', message: 'Too many verification attempts. Please try again in 15 minutes.' },
+});
+
 app.use('/api/', apiLimiter);
 app.use(['/api/auth/login', '/auth/login'], authLimiter);
 app.use(['/api/auth/register', '/auth/register'], authLimiter);
 app.use(['/api/contact', '/contact'], contactLimiter);
+app.use(['/api/offers/verify', '/offers/verify'], offerVerifyLimiter);
 
 // ─── Body Parsing & Data Sanitization ──────────────────────────────────────────
 app.use(express.json({ limit: '10kb' })); // Prevent large payload flooding
@@ -139,6 +148,7 @@ mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/sujju_sof
 ['/api/services', '/services'].forEach(p => app.use(p, require('./routes/serviceRoutes')));
 ['/api/gallery', '/gallery'].forEach(p => app.use(p, require('./routes/galleryRoutes')));
 ['/api/certificates', '/certificates'].forEach(p => app.use(p, require('./routes/certificateRoutes')));
+['/api/offers', '/offers'].forEach(p => app.use(p, require('./routes/offerRoutes')));
 ['/api/auth', '/auth'].forEach(p => app.use(p, require('./routes/authRoutes')));
 ['/api/ai', '/ai'].forEach(p => app.use(p, require('./routes/aiRoutes')));
 
@@ -151,6 +161,7 @@ app.get(['/', '/api'], (req, res) => {
     endpoints: {
       auth: '/api/auth',
       certificates: '/api/certificates',
+      offers: '/api/offers',
       contact: '/api/contact',
       health: '/api/health',
     }

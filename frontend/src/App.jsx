@@ -38,6 +38,8 @@ function AnimatedRoutes() {
         <Route path="/join-now" element={<JoinNow />} />
         <Route path="/verify-certificate" element={<VerifyCertificate />} />
         <Route path="/verify" element={<VerifyCertificate />} />
+        <Route path="/verify-offer" element={<VerifyCertificate defaultMode="offer" />} />
+        <Route path="/verify-offer/:offerId" element={<VerifyCertificate defaultMode="offer" />} />
         <Route path="/login" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
         <Route path="/admin-signup" element={<AdminSignup />} />
