@@ -32,18 +32,19 @@ Create a Google Sheet with a tab named `Offers` and the exact Row 1 headers belo
 | D | `College Name` | Optional | College / Institution |
 | E | `Roll Number` | Optional | University Roll No |
 | F | `Internship Role` | Yes | e.g., `Full Stack Web Development Intern` |
-| G | `Department` | Optional | e.g., `Engineering` |
-| H | `Duration` | Optional | e.g., `8 Weeks` |
-| I | `Mode` | Optional | `Remote`, `On-site`, or `Hybrid` |
-| J | `Stipend` | Optional | e.g., `Unpaid` or `₹5,000/month` |
-| K | `Start Date` | Yes | Date (YYYY-MM-DD) |
-| L | `End Date` | Optional | Date (YYYY-MM-DD) |
-| M | `Issued Date` | Auto-filled | Defaults to today |
-| N | `Status` | Auto-filled | `active` or `revoked` |
-| O | `Revoked Reason` | Optional | Shown publicly if revoked |
-| P | `Verify URL` | Auto-filled | Signed QR verification link |
-| Q | `PDF Link` | Auto-filled | Generated PDF Drive link |
-| R | `Synced At` | Auto-filled | Last backend sync timestamp |
+| G | `Domain` | Optional | e.g., `Web Development`, `AI & ML`, `Data Science` |
+| H | `Department` | Optional | e.g., `Engineering` |
+| I | `Duration` | Optional | e.g., `8 Weeks` |
+| J | `Mode` | Optional | `Remote`, `On-site`, or `Hybrid` |
+| K | `Stipend` | Optional | e.g., `Unpaid` or `₹5,000/month` |
+| L | `Start Date` | Yes | Date (YYYY-MM-DD) |
+| M | `End Date` | Optional | Date (YYYY-MM-DD) |
+| N | `Issued Date` | Auto-filled | Defaults to today |
+| O | `Status` | Auto-filled | `pending`, `active`, or `revoked` |
+| P | `Revoked Reason` | Optional | Shown publicly if revoked |
+| Q | `Verify URL` | Auto-filled | Official QR link (`https://sujjusoftwaresolutions.com/verify-certificate?...`) |
+| R | `PDF Link` | Auto-filled | Generated PDF Drive link |
+| S | `Synced At` | Auto-filled | Last backend sync timestamp |
 
 ---
 
@@ -57,6 +58,7 @@ Design your official SUJJU Software Solutions offer letter in Google Docs and in
 - `{{COLLEGE_NAME}}`
 - `{{ROLL_NUMBER}}`
 - `{{INTERNSHIP_ROLE}}`
+- `{{DOMAIN}}`
 - `{{DEPARTMENT}}`
 - `{{DURATION}}`
 - `{{MODE}}`

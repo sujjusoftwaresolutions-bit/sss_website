@@ -1,14 +1,13 @@
 const OfferLetter = require('../models/OfferLetter');
 
+const OFFICIAL_QR_VERIFY_URL = 'https://sujjusoftwaresolutions.com/verify-certificate';
 const OFFER_ID_REGEX = /^[A-Z0-9_-]{4,64}$/;
 const TOKEN_HEX_REGEX = /^[a-fA-F0-9]{32,128}$/;
-
 const ALLOWED_MODES = ['Remote', 'On-site', 'Hybrid'];
+const ALLOWED_STATUSES = ['pending', 'active', 'revoked'];
 
 const getVerifyBaseUrl = () => {
-  const configured =
-    process.env.OFFER_VERIFY_BASE_URL ||
-    `${(process.env.FRONTEND_URL || 'https://sujjusoftwaresolutions.com').replace(/\/+$/, '')}/verify-certificate`;
+  const configured = process.env.OFFER_VERIFY_BASE_URL || OFFICIAL_QR_VERIFY_URL;
   return configured.replace(/\/+$/, '');
 };
 
@@ -22,16 +21,31 @@ const buildVerifyUrl = (offerId, rawToken) => {
   return `${base}?${params.toString()}`;
 };
 
+const normalizeDetail = (val) =>
+  String(val || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+
+const getActorLabel = (req) => {
+  if (req.user?.email) return req.user.email;
+  if (req.authSource === 'webhook') return 'google-sheets-webhook';
+  return 'system';
+};
+
+/**
+ * Public-safe projection: never exposes confidential student PII (email, rollNumber,
+ * stipend), private Drive/Sheet metadata, history logs, or verificationTokenHash.
+ */
 const serializePublicOffer = (offer) => ({
   offerId: offer.offerId,
   candidateName: offer.candidateName,
   collegeName: offer.collegeName || '',
-  rollNumber: offer.rollNumber || '',
   internshipRole: offer.internshipRole,
+  domain: offer.domain || 'Software Development',
   department: offer.department || '',
   duration: offer.duration || '',
   mode: offer.mode || 'Remote',
-  stipend: offer.stipend || 'Unpaid',
   startDate: offer.startDate,
   endDate: offer.endDate,
   issuedDate: offer.issuedDate,
@@ -41,7 +55,20 @@ const serializePublicOffer = (offer) => ({
   revokedReason: offer.status === 'revoked' ? offer.revokedReason || '' : '',
 });
 
-// @desc    Publicly verify an internship offer letter by Offer ID and optional QR token
+const matchesManualVerificationDetail = (offer, providedDetail) => {
+  const normalizedInput = normalizeDetail(providedDetail);
+  if (!normalizedInput) return false;
+
+  const candidates = [
+    normalizeDetail(offer.candidateName),
+    normalizeDetail(offer.rollNumber),
+    normalizeDetail(offer.candidateEmail),
+  ].filter(Boolean);
+
+  return candidates.includes(normalizedInput);
+};
+
+// @desc    Publicly verify an internship offer letter via QR token OR Offer ID + verification detail
 // @route   GET /api/offers/verify  OR  GET /api/offers/verify/:offerId
 // @access  Public
 const verifyOffer = async (req, res) => {
@@ -49,13 +76,20 @@ const verifyOffer = async (req, res) => {
     const rawOfferId = req.params.offerId || req.query.offerId || req.query.id || '';
     const normalizedId = String(rawOfferId).trim().toUpperCase();
     const rawToken = req.query.token ? String(req.query.token).trim() : '';
+    const manualDetail =
+      req.query.detail ||
+      req.query.verificationDetail ||
+      req.query.name ||
+      req.query.rollNumber ||
+      req.query.email ||
+      '';
 
     if (!normalizedId || !OFFER_ID_REGEX.test(normalizedId)) {
-      return res.status(404).json({
+      return res.status(400).json({
         success: false,
         verificationStatus: 'invalid',
         qrVerified: false,
-        message: 'Invalid Offer ID format. Please check the ID and try again.',
+        message: 'Invalid Offer ID format. Please enter a valid Offer ID (e.g. SSS-OFR-2026-0001).',
       });
     }
 
@@ -63,30 +97,66 @@ const verifyOffer = async (req, res) => {
     if (!offer) {
       return res.status(404).json({
         success: false,
-        verificationStatus: 'invalid',
+        verificationStatus: 'not_found',
         qrVerified: false,
-        message: 'Offer letter not found. This document is invalid or was not issued by SUJJU Software Solutions.',
+        message: 'Offer ID not found in the official SUJJU Software Solutions registry.',
       });
     }
 
     let qrVerified = false;
+    let verificationMethod = 'manual';
+
     if (rawToken) {
+      verificationMethod = 'qr';
       if (!TOKEN_HEX_REGEX.test(rawToken) || !OfferLetter.verifyTokenHash(rawToken, offer.verificationTokenHash)) {
-        return res.status(404).json({
+        return res.status(400).json({
           success: false,
           verificationStatus: 'invalid',
           qrVerified: false,
-          message: 'Invalid or tampered verification token. This QR code could not be authenticated.',
+          verificationMethod,
+          message: 'Invalid or tampered QR verification token. This document could not be authenticated.',
         });
       }
       qrVerified = true;
+    } else {
+      if (!String(manualDetail).trim()) {
+        return res.status(400).json({
+          success: false,
+          verificationStatus: 'invalid',
+          qrVerified: false,
+          verificationMethod,
+          message:
+            'Additional verification detail is required for manual lookup (enter Candidate Name, Roll Number, or Email).',
+        });
+      }
+
+      if (!matchesManualVerificationDetail(offer, manualDetail)) {
+        return res.status(400).json({
+          success: false,
+          verificationStatus: 'invalid',
+          qrVerified: false,
+          verificationMethod,
+          message: 'Verification detail does not match our official record for this Offer ID.',
+        });
+      }
     }
 
-    // Record verification audit counters without blocking response on transient errors
+    // Record verification audit counters asynchronously
     OfferLetter.updateOne(
       { _id: offer._id },
       { $inc: { verificationCount: 1 }, $set: { lastVerifiedAt: new Date() } }
     ).catch((err) => console.error('Offer verification counter update failed:', err.message));
+
+    if (offer.status === 'pending') {
+      return res.status(200).json({
+        success: false,
+        verificationStatus: 'invalid',
+        qrVerified,
+        verificationMethod,
+        message: 'This internship offer letter is pending final issuance and is not yet active.',
+        offer: null,
+      });
+    }
 
     const publicOffer = serializePublicOffer(offer);
 
@@ -95,6 +165,7 @@ const verifyOffer = async (req, res) => {
         success: true,
         verificationStatus: 'revoked',
         qrVerified,
+        verificationMethod,
         message: 'This internship offer letter has been revoked by SUJJU Software Solutions.',
         offer: publicOffer,
       });
@@ -104,6 +175,7 @@ const verifyOffer = async (req, res) => {
       success: true,
       verificationStatus: 'verified',
       qrVerified,
+      verificationMethod,
       message: 'This internship offer letter is authentic and officially verified.',
       offer: publicOffer,
     });
@@ -118,7 +190,7 @@ const verifyOffer = async (req, res) => {
 };
 
 // @desc    Create or sync an internship offer letter from Google Sheets/Docs or Admin Dashboard
-// @route   POST /api/offers/sync  OR  POST /api/offers
+// @route   POST /api/offers/sync  (upsert for same candidate)  OR  POST /api/offers (strict create, rejects duplicates)
 // @access  Webhook (X-Webhook-Secret) or Admin JWT
 const syncOffer = async (req, res) => {
   try {
@@ -129,6 +201,7 @@ const syncOffer = async (req, res) => {
       collegeName = '',
       rollNumber = '',
       internshipRole,
+      domain = 'Software Development',
       department = '',
       duration = '',
       mode = 'Remote',
@@ -140,8 +213,12 @@ const syncOffer = async (req, res) => {
       status = 'active',
       revokedReason = '',
       source = {},
+      pdfUrl = '',
       regenerateToken = false,
+      allowUpdate,
     } = req.body;
+
+    const isSyncEndpoint = req.path === '/sync' || allowUpdate === true;
 
     if (!candidateName || !candidateEmail || !internshipRole || !startDate) {
       return res.status(400).json({
@@ -172,9 +249,16 @@ const syncOffer = async (req, res) => {
     }
 
     const normalizedMode = ALLOWED_MODES.includes(mode) ? mode : 'Remote';
-    const normalizedStatus = String(status).toLowerCase() === 'revoked' ? 'revoked' : 'active';
+    const rawStatus = String(status || 'active').trim().toLowerCase();
+    const normalizedStatus = ALLOWED_STATUSES.includes(rawStatus) ? rawStatus : 'active';
+    const normalizedEmail = String(candidateEmail).trim().toLowerCase();
+    const resolvedPdfUrl = String(source?.pdfUrl || pdfUrl || '').trim();
+    const actor = getActorLabel(req);
 
-    let finalOfferId = offerId ? String(offerId).trim().toUpperCase() : await OfferLetter.generateNextOfferId();
+    const finalOfferId = offerId
+      ? String(offerId).trim().toUpperCase()
+      : await OfferLetter.generateNextOfferId();
+
     if (!OFFER_ID_REGEX.test(finalOfferId)) {
       return res.status(400).json({
         success: false,
@@ -185,11 +269,22 @@ const syncOffer = async (req, res) => {
     const existing = await OfferLetter.findOne({ offerId: finalOfferId }).select('+verificationTokenHash');
 
     if (existing) {
+      // Strictly prevent duplicate Offer IDs on direct create OR when email conflicts during sheet sync
+      if (!isSyncEndpoint || existing.candidateEmail !== normalizedEmail) {
+        return res.status(409).json({
+          success: false,
+          message: `Duplicate Offer ID: ${finalOfferId} is already assigned to another offer record.`,
+        });
+      }
+
+      const previousStatus = existing.status;
+      const previousPdfUrl = existing.source?.pdfUrl || '';
+
       existing.candidateName = String(candidateName).trim();
-      existing.candidateEmail = String(candidateEmail).trim().toLowerCase();
       existing.collegeName = String(collegeName).trim();
       existing.rollNumber = String(rollNumber).trim();
       existing.internshipRole = String(internshipRole).trim();
+      existing.domain = String(domain || existing.domain || 'Software Development').trim();
       existing.department = String(department).trim();
       existing.duration = String(duration).trim();
       existing.mode = normalizedMode;
@@ -199,25 +294,59 @@ const syncOffer = async (req, res) => {
       existing.issuedDate = parsedIssuedDate;
       existing.issuedBy = String(issuedBy || 'SUJJU Software Solutions').trim();
 
-      if (normalizedStatus === 'revoked' && existing.status !== 'revoked') {
+      if (normalizedStatus === 'revoked' && previousStatus !== 'revoked') {
         existing.status = 'revoked';
         existing.revokedAt = new Date();
         existing.revokedReason = String(revokedReason || '').trim();
-      } else if (normalizedStatus === 'active') {
+        existing.history.push({
+          action: 'revoked',
+          actor,
+          note: existing.revokedReason || 'Revoked via sync',
+          timestamp: new Date(),
+        });
+      } else if (normalizedStatus === 'active' && previousStatus !== 'active') {
         existing.status = 'active';
         existing.revokedAt = null;
         existing.revokedReason = '';
+        existing.history.push({
+          action: previousStatus === 'revoked' ? 'reinstated' : 'activated',
+          actor,
+          note: 'Status set to active via sync',
+          timestamp: new Date(),
+        });
+      } else if (normalizedStatus === 'pending' && previousStatus !== 'pending') {
+        existing.status = 'pending';
+        existing.history.push({
+          action: 'marked_pending',
+          actor,
+          note: 'Status set to pending via sync',
+          timestamp: new Date(),
+        });
       } else if (normalizedStatus === 'revoked' && revokedReason) {
         existing.revokedReason = String(revokedReason).trim();
       }
 
-      if (source && typeof source === 'object') {
-        existing.source = {
-          sheetId: source.sheetId ?? existing.source?.sheetId ?? '',
-          sheetRowNumber: source.sheetRowNumber ?? existing.source?.sheetRowNumber ?? null,
-          googleDocId: source.googleDocId ?? existing.source?.googleDocId ?? '',
-          pdfUrl: source.pdfUrl ?? existing.source?.pdfUrl ?? '',
-        };
+      existing.source = {
+        sheetId: source?.sheetId ?? existing.source?.sheetId ?? '',
+        sheetRowNumber: source?.sheetRowNumber ?? existing.source?.sheetRowNumber ?? null,
+        googleDocId: source?.googleDocId ?? existing.source?.googleDocId ?? '',
+        pdfUrl: resolvedPdfUrl || previousPdfUrl,
+      };
+
+      if (resolvedPdfUrl && resolvedPdfUrl !== previousPdfUrl) {
+        existing.history.push({
+          action: 'pdf_generated',
+          actor,
+          note: 'Offer PDF link linked from Google Docs',
+          timestamp: new Date(),
+        });
+      } else if (previousStatus === normalizedStatus) {
+        existing.history.push({
+          action: 'synced',
+          actor,
+          note: 'Offer details synchronized',
+          timestamp: new Date(),
+        });
       }
 
       let rawToken;
@@ -226,6 +355,12 @@ const syncOffer = async (req, res) => {
         rawToken = OfferLetter.generateRawToken();
         existing.verificationTokenHash = OfferLetter.hashToken(rawToken);
         verifyUrl = buildVerifyUrl(existing.offerId, rawToken);
+        existing.history.push({
+          action: 'token_regenerated',
+          actor,
+          note: 'Verification QR token rotated',
+          timestamp: new Date(),
+        });
       }
 
       await existing.save();
@@ -243,14 +378,32 @@ const syncOffer = async (req, res) => {
     const rawToken = OfferLetter.generateRawToken();
     const tokenHash = OfferLetter.hashToken(rawToken);
 
+    const initialHistory = [
+      {
+        action: 'created',
+        actor,
+        note: `Offer ${finalOfferId} generated (${normalizedStatus})`,
+        timestamp: new Date(),
+      },
+    ];
+    if (resolvedPdfUrl) {
+      initialHistory.push({
+        action: 'pdf_generated',
+        actor,
+        note: 'Offer PDF URL attached on creation',
+        timestamp: new Date(),
+      });
+    }
+
     const created = await OfferLetter.create({
       offerId: finalOfferId,
       verificationTokenHash: tokenHash,
       candidateName: String(candidateName).trim(),
-      candidateEmail: String(candidateEmail).trim().toLowerCase(),
+      candidateEmail: normalizedEmail,
       collegeName: String(collegeName).trim(),
       rollNumber: String(rollNumber).trim(),
       internshipRole: String(internshipRole).trim(),
+      domain: String(domain || 'Software Development').trim(),
       department: String(department).trim(),
       duration: String(duration).trim(),
       mode: normalizedMode,
@@ -266,8 +419,9 @@ const syncOffer = async (req, res) => {
         sheetId: source?.sheetId || '',
         sheetRowNumber: source?.sheetRowNumber ?? null,
         googleDocId: source?.googleDocId || '',
-        pdfUrl: source?.pdfUrl || '',
+        pdfUrl: resolvedPdfUrl,
       },
+      history: initialHistory,
     });
 
     const verifyUrl = buildVerifyUrl(created.offerId, rawToken);
@@ -282,6 +436,12 @@ const syncOffer = async (req, res) => {
       offer: serializePublicOffer(created),
     });
   } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: 'Duplicate Offer ID detected. Each offer letter must have a unique Offer ID.',
+      });
+    }
     console.error('Offer sync error:', error.message);
     return res.status(500).json({
       success: false,
@@ -290,7 +450,7 @@ const syncOffer = async (req, res) => {
   }
 };
 
-// @desc    Revoke or reinstate an offer letter
+// @desc    Update offer letter status (pending / active / revoked)
 // @route   PATCH /api/offers/:offerId/status
 // @access  Webhook (X-Webhook-Secret) or Admin JWT
 const updateOfferStatus = async (req, res) => {
@@ -302,11 +462,11 @@ const updateOfferStatus = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid Offer ID format.' });
     }
 
-    const normalizedStatus = String(status || '').toLowerCase();
-    if (!['active', 'revoked'].includes(normalizedStatus)) {
+    const normalizedStatus = String(status || '').trim().toLowerCase();
+    if (!ALLOWED_STATUSES.includes(normalizedStatus)) {
       return res.status(400).json({
         success: false,
-        message: 'Status must be either "active" or "revoked".',
+        message: 'Status must be "active", "revoked", or "pending".',
       });
     }
 
@@ -315,23 +475,44 @@ const updateOfferStatus = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Offer letter not found.' });
     }
 
+    const prevStatus = offer.status;
+    const actor = getActorLabel(req);
     offer.status = normalizedStatus;
+
     if (normalizedStatus === 'revoked') {
       offer.revokedAt = new Date();
       offer.revokedReason = String(revokedReason || '').trim();
+      offer.history.push({
+        action: 'revoked',
+        actor,
+        note: offer.revokedReason || 'Offer revoked',
+        timestamp: new Date(),
+      });
+    } else if (normalizedStatus === 'active') {
+      offer.revokedAt = null;
+      offer.revokedReason = '';
+      offer.history.push({
+        action: prevStatus === 'revoked' ? 'reinstated' : 'activated',
+        actor,
+        note: prevStatus === 'revoked' ? 'Offer reinstated as active' : 'Offer activated',
+        timestamp: new Date(),
+      });
     } else {
       offer.revokedAt = null;
       offer.revokedReason = '';
+      offer.history.push({
+        action: 'marked_pending',
+        actor,
+        note: 'Offer marked as pending',
+        timestamp: new Date(),
+      });
     }
 
     await offer.save();
 
     return res.status(200).json({
       success: true,
-      message:
-        normalizedStatus === 'revoked'
-          ? `Offer ${offer.offerId} has been revoked.`
-          : `Offer ${offer.offerId} has been reinstated as active.`,
+      message: `Offer ${offer.offerId} status updated to ${normalizedStatus}.`,
       offer: serializePublicOffer(offer),
     });
   } catch (error) {
@@ -343,16 +524,31 @@ const updateOfferStatus = async (req, res) => {
   }
 };
 
-// @desc    List all internship offer letters (Admin Dashboard)
-// @route   GET /api/offers
+// @desc    List all internship offer letters with search & filters (Admin Dashboard)
+// @route   GET /api/offers?search=&domain=&issueDate=&status=
 // @access  Private (Admin)
 const listOffers = async (req, res) => {
   try {
-    const { search = '', status = '' } = req.query;
+    const { search = '', status = '', domain = '', issueDate = '' } = req.query;
     const filter = {};
 
-    if (['active', 'revoked'].includes(String(status).toLowerCase())) {
-      filter.status = String(status).toLowerCase();
+    if (ALLOWED_STATUSES.includes(String(status).trim().toLowerCase())) {
+      filter.status = String(status).trim().toLowerCase();
+    }
+
+    if (domain && String(domain).trim()) {
+      const escapedDomain = String(domain)
+        .trim()
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.domain = new RegExp(`^${escapedDomain}$`, 'i');
+    }
+
+    if (issueDate && /^\d{4}-\d{2}-\d{2}$/.test(String(issueDate).trim())) {
+      const dayStart = new Date(`${String(issueDate).trim()}T00:00:00.000Z`);
+      const dayEnd = new Date(`${String(issueDate).trim()}T23:59:59.999Z`);
+      if (!Number.isNaN(dayStart.getTime())) {
+        filter.issuedDate = { $gte: dayStart, $lte: dayEnd };
+      }
     }
 
     if (search && String(search).trim()) {
@@ -367,19 +563,28 @@ const listOffers = async (req, res) => {
         { collegeName: regex },
         { rollNumber: regex },
         { internshipRole: regex },
+        { domain: regex },
       ];
     }
 
-    const [offers, totalCount, activeCount, revokedCount] = await Promise.all([
-      OfferLetter.find(filter).sort({ createdAt: -1 }).limit(200).lean(),
+    const [offers, totalCount, activeCount, revokedCount, pendingCount, distinctDomains] = await Promise.all([
+      OfferLetter.find(filter).sort({ issuedDate: -1, createdAt: -1 }).limit(300).lean(),
       OfferLetter.countDocuments(),
       OfferLetter.countDocuments({ status: 'active' }),
       OfferLetter.countDocuments({ status: 'revoked' }),
+      OfferLetter.countDocuments({ status: 'pending' }),
+      OfferLetter.distinct('domain'),
     ]);
 
     return res.status(200).json({
       success: true,
-      stats: { total: totalCount, active: activeCount, revoked: revokedCount },
+      stats: {
+        total: totalCount,
+        active: activeCount,
+        revoked: revokedCount,
+        pending: pendingCount,
+      },
+      domains: distinctDomains.filter(Boolean).sort((a, b) => a.localeCompare(b)),
       offers,
     });
   } catch (error) {
@@ -396,4 +601,5 @@ module.exports = {
   syncOffer,
   updateOfferStatus,
   listOffers,
+  OFFICIAL_QR_VERIFY_URL,
 };

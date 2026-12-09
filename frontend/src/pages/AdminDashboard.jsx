@@ -20,6 +20,11 @@ import {
   RotateCcw,
   Copy,
   Check,
+  ExternalLink,
+  Eye,
+  X,
+  History,
+  FileText,
 } from 'lucide-react';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
@@ -52,10 +57,14 @@ const AdminDashboard = () => {
 
   // Offer Letters Tab State
   const [offers, setOffers] = useState([]);
-  const [offerStats, setOfferStats] = useState({ total: 0, active: 0, revoked: 0 });
+  const [offerStats, setOfferStats] = useState({ total: 0, active: 0, revoked: 0, pending: 0 });
+  const [offerDomains, setOfferDomains] = useState([]);
   const [offersLoading, setOffersLoading] = useState(false);
   const [offerSearch, setOfferSearch] = useState('');
   const [offerStatusFilter, setOfferStatusFilter] = useState('');
+  const [offerDomainFilter, setOfferDomainFilter] = useState('');
+  const [offerIssueDateFilter, setOfferIssueDateFilter] = useState('');
+  const [selectedOffer, setSelectedOffer] = useState(null);
   const [offerError, setOfferError] = useState('');
   const [offerSuccess, setOfferSuccess] = useState('');
   const [showNewOfferForm, setShowNewOfferForm] = useState(false);
@@ -68,27 +77,43 @@ const AdminDashboard = () => {
     collegeName: '',
     rollNumber: '',
     internshipRole: '',
+    domain: 'Software Development',
     department: '',
     duration: '8 Weeks',
     mode: 'Remote',
     stipend: 'Unpaid',
+    status: 'active',
     startDate: new Date().toISOString().split('T')[0],
     endDate: '',
+    pdfUrl: '',
   });
 
-  const fetchOffers = async (searchVal = offerSearch, statusVal = offerStatusFilter) => {
+  const fetchOffers = async ({
+    search = offerSearch,
+    status = offerStatusFilter,
+    domain = offerDomainFilter,
+    issueDate = offerIssueDateFilter,
+  } = {}) => {
     setOffersLoading(true);
     setOfferError('');
     try {
       const params = new URLSearchParams();
-      if (searchVal.trim()) params.set('search', searchVal.trim());
-      if (statusVal) params.set('status', statusVal);
+      if (search.trim()) params.set('search', search.trim());
+      if (status) params.set('status', status);
+      if (domain) params.set('domain', domain);
+      if (issueDate) params.set('issueDate', issueDate);
       const response = await axios.get(`/offers?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (response.data.success) {
-        setOffers(response.data.offers || []);
-        setOfferStats(response.data.stats || { total: 0, active: 0, revoked: 0 });
+        const fetched = response.data.offers || [];
+        setOffers(fetched);
+        setOfferStats(response.data.stats || { total: 0, active: 0, revoked: 0, pending: 0 });
+        setOfferDomains(response.data.domains || []);
+        if (selectedOffer) {
+          const updatedSelected = fetched.find((o) => o.offerId === selectedOffer.offerId);
+          if (updatedSelected) setSelectedOffer(updatedSelected);
+        }
       }
     } catch (err) {
       setOfferError(err.response?.data?.message || 'Failed to load offer letters');
@@ -109,7 +134,8 @@ const AdminDashboard = () => {
     setOfferSuccess('');
     setCreatedVerifyUrl('');
     try {
-      const response = await axios.post('/offers/sync', newOffer, {
+      // Uses strict POST /offers so duplicate Offer IDs are rejected with 409
+      const response = await axios.post('/offers', newOffer, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (response.data.success) {
@@ -124,12 +150,15 @@ const AdminDashboard = () => {
           collegeName: '',
           rollNumber: '',
           internshipRole: '',
+          domain: 'Software Development',
           department: '',
           duration: '8 Weeks',
           mode: 'Remote',
           stipend: 'Unpaid',
+          status: 'active',
           startDate: new Date().toISOString().split('T')[0],
           endDate: '',
+          pdfUrl: '',
         });
         fetchOffers();
       }
@@ -138,8 +167,8 @@ const AdminDashboard = () => {
     }
   };
 
-  const handleToggleOfferStatus = async (offer) => {
-    const nextStatus = offer.status === 'active' ? 'revoked' : 'active';
+  const handleToggleOfferStatus = async (offer, explicitNextStatus) => {
+    const nextStatus = explicitNextStatus || (offer.status === 'active' ? 'revoked' : 'active');
     let revokedReason = '';
     if (nextStatus === 'revoked') {
       const input = window.prompt(`Enter revocation reason for ${offer.offerId} (optional):`, '');
@@ -162,6 +191,14 @@ const AdminDashboard = () => {
     } catch (err) {
       setOfferError(err.response?.data?.message || 'Failed to update offer status');
     }
+  };
+
+  const handleClearOfferFilters = () => {
+    setOfferSearch('');
+    setOfferStatusFilter('');
+    setOfferDomainFilter('');
+    setOfferIssueDateFilter('');
+    fetchOffers({ search: '', status: '', domain: '', issueDate: '' });
   };
 
   const handleCopyUrl = async (url) => {
@@ -241,7 +278,7 @@ const AdminDashboard = () => {
             <p className="text-gray-400 mt-1">Welcome back, {user?.fullName}</p>
           </div>
           
-          <div className="flex bg-black/40 p-1 rounded-xl border border-white/10">
+          <div className="flex flex-wrap w-full md:w-auto bg-black/40 p-1 rounded-xl border border-white/10 gap-1">
             <button
               onClick={() => setActiveTab('generate')}
               className={`px-6 py-2.5 rounded-lg font-medium text-sm transition-all flex items-center gap-2 ${
@@ -431,8 +468,8 @@ const AdminDashboard = () => {
             animate={{ opacity: 1, y: 0 }}
             className="space-y-6"
           >
-            {/* Offer Stats */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {/* Offer Stats (Total, Active, Pending, Revoked) */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white/5 border border-white/10 rounded-2xl p-5">
                 <p className="text-gray-400 text-xs uppercase tracking-wider">Total Offers</p>
                 <p className="text-3xl font-bold text-white mt-1 font-outfit">{offerStats.total}</p>
@@ -441,6 +478,10 @@ const AdminDashboard = () => {
                 <p className="text-green-300 text-xs uppercase tracking-wider">Active / Verified</p>
                 <p className="text-3xl font-bold text-green-400 mt-1 font-outfit">{offerStats.active}</p>
               </div>
+              <div className="bg-blue-500/10 border border-blue-500/20 rounded-2xl p-5">
+                <p className="text-blue-300 text-xs uppercase tracking-wider">Pending</p>
+                <p className="text-3xl font-bold text-blue-400 mt-1 font-outfit">{offerStats.pending || 0}</p>
+              </div>
               <div className="bg-amber-500/10 border border-amber-500/20 rounded-2xl p-5">
                 <p className="text-amber-300 text-xs uppercase tracking-wider">Revoked</p>
                 <p className="text-3xl font-bold text-amber-400 mt-1 font-outfit">{offerStats.revoked}</p>
@@ -448,12 +489,12 @@ const AdminDashboard = () => {
             </div>
 
             {/* Controls + Optional Manual Offer Form */}
-            <div className="bg-white/5 border border-white/10 rounded-3xl p-6 md:p-8 backdrop-blur-xl space-y-6">
+            <div className="bg-white/5 border border-white/10 rounded-3xl p-5 sm:p-6 md:p-8 backdrop-blur-xl space-y-6">
               <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-white/10 pb-4">
                 <div>
                   <h2 className="text-xl font-bold text-white">Internship Offer Letters</h2>
                   <p className="text-gray-400 text-sm">
-                    Synced from Google Sheets / Docs automation or issued manually.
+                    Synced from Google Sheets &amp; Google Docs automation or issued manually.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-3">
@@ -515,7 +556,7 @@ const AdminDashboard = () => {
                       placeholder="Offer ID (blank = auto SSS-OFR-...)"
                       value={newOffer.offerId}
                       onChange={(e) => setNewOffer({ ...newOffer, offerId: e.target.value })}
-                      className="px-4 py-2.5 bg-black/40 border border-white/10 rounded-xl text-white text-sm focus:border-brand-gold outline-none"
+                      className="px-4 py-2.5 bg-black/40 border border-white/10 rounded-xl text-white text-sm focus:border-brand-gold outline-none font-mono"
                     />
                     <input
                       type="text"
@@ -539,6 +580,13 @@ const AdminDashboard = () => {
                       placeholder="Internship Role *"
                       value={newOffer.internshipRole}
                       onChange={(e) => setNewOffer({ ...newOffer, internshipRole: e.target.value })}
+                      className="px-4 py-2.5 bg-black/40 border border-white/10 rounded-xl text-white text-sm focus:border-brand-gold outline-none"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Domain (e.g. Web Development, AI/ML)"
+                      value={newOffer.domain}
+                      onChange={(e) => setNewOffer({ ...newOffer, domain: e.target.value })}
                       className="px-4 py-2.5 bg-black/40 border border-white/10 rounded-xl text-white text-sm focus:border-brand-gold outline-none"
                     />
                     <input
@@ -571,12 +619,28 @@ const AdminDashboard = () => {
                       <option value="On-site">On-site</option>
                       <option value="Hybrid">Hybrid</option>
                     </select>
+                    <select
+                      value={newOffer.status}
+                      onChange={(e) => setNewOffer({ ...newOffer, status: e.target.value })}
+                      className="px-4 py-2.5 bg-[#0A1120] border border-white/10 rounded-xl text-white text-sm focus:border-brand-gold outline-none"
+                    >
+                      <option value="active">Status: Active</option>
+                      <option value="pending">Status: Pending</option>
+                    </select>
                     <input
                       type="date"
                       required
+                      title="Start Date"
                       value={newOffer.startDate}
                       onChange={(e) => setNewOffer({ ...newOffer, startDate: e.target.value })}
                       className="px-4 py-2.5 bg-black/40 border border-white/10 rounded-xl text-white text-sm focus:border-brand-gold outline-none [color-scheme:dark]"
+                    />
+                    <input
+                      type="url"
+                      placeholder="Generated PDF Link (optional)"
+                      value={newOffer.pdfUrl}
+                      onChange={(e) => setNewOffer({ ...newOffer, pdfUrl: e.target.value })}
+                      className="px-4 py-2.5 bg-black/40 border border-white/10 rounded-xl text-white text-sm focus:border-brand-gold outline-none"
                     />
                   </div>
                   <button
@@ -584,44 +648,82 @@ const AdminDashboard = () => {
                     className="px-6 py-2.5 rounded-xl font-bold text-sm text-brand-navy"
                     style={{ background: 'linear-gradient(135deg, #F4C542 0%, #D4AF37 100%)' }}
                   >
-                    Create &amp; Generate QR Link
+                    Create &amp; Generate Official QR Link
                   </button>
                 </form>
               )}
 
-              {/* Search & Filter */}
-              <div className="flex flex-col sm:flex-row gap-3">
-                <div className="relative flex-1">
+              {/* Search & Multi-Filters (Offer ID/Name, Domain, Issue Date, Status) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+                <div className="relative lg:col-span-4">
                   <Search className="w-4 h-4 text-gray-500 absolute left-3.5 top-3.5" />
                   <input
                     type="text"
                     value={offerSearch}
                     onChange={(e) => setOfferSearch(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && fetchOffers(e.target.value, offerStatusFilter)}
-                    placeholder="Search by Offer ID, candidate name, email, role, college..."
+                    onKeyDown={(e) => e.key === 'Enter' && fetchOffers({ search: e.target.value })}
+                    placeholder="Search Offer ID or student name..."
                     className="w-full pl-10 pr-4 py-2.5 bg-black/30 border border-white/10 rounded-xl text-white text-sm focus:border-brand-gold outline-none"
                   />
                 </div>
                 <select
+                  value={offerDomainFilter}
+                  onChange={(e) => {
+                    setOfferDomainFilter(e.target.value);
+                    fetchOffers({ domain: e.target.value });
+                  }}
+                  className="lg:col-span-3 px-4 py-2.5 bg-[#0A1120] border border-white/10 rounded-xl text-white text-sm focus:border-brand-gold outline-none"
+                >
+                  <option value="">All Domains</option>
+                  {offerDomains.map((dom) => (
+                    <option key={dom} value={dom}>
+                      {dom}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="date"
+                  title="Filter by Issue Date"
+                  value={offerIssueDateFilter}
+                  onChange={(e) => {
+                    setOfferIssueDateFilter(e.target.value);
+                    fetchOffers({ issueDate: e.target.value });
+                  }}
+                  className="lg:col-span-2 px-3 py-2.5 bg-[#0A1120] border border-white/10 rounded-xl text-white text-sm focus:border-brand-gold outline-none [color-scheme:dark]"
+                />
+                <select
                   value={offerStatusFilter}
                   onChange={(e) => {
                     setOfferStatusFilter(e.target.value);
-                    fetchOffers(offerSearch, e.target.value);
+                    fetchOffers({ status: e.target.value });
                   }}
-                  className="px-4 py-2.5 bg-[#0A1120] border border-white/10 rounded-xl text-white text-sm focus:border-brand-gold outline-none"
+                  className="lg:col-span-2 px-4 py-2.5 bg-[#0A1120] border border-white/10 rounded-xl text-white text-sm focus:border-brand-gold outline-none"
                 >
                   <option value="">All Statuses</option>
                   <option value="active">Active</option>
+                  <option value="pending">Pending</option>
                   <option value="revoked">Revoked</option>
                 </select>
                 <button
                   type="button"
-                  onClick={() => fetchOffers(offerSearch, offerStatusFilter)}
-                  className="px-5 py-2.5 rounded-xl bg-brand-gold/20 text-brand-gold border border-brand-gold/30 text-sm font-semibold hover:bg-brand-gold/30 transition-colors"
+                  onClick={() => fetchOffers()}
+                  className="lg:col-span-1 px-4 py-2.5 rounded-xl bg-brand-gold/20 text-brand-gold border border-brand-gold/30 text-sm font-semibold hover:bg-brand-gold/30 transition-colors"
                 >
-                  Search
+                  Go
                 </button>
               </div>
+
+              {(offerSearch || offerDomainFilter || offerIssueDateFilter || offerStatusFilter) && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleClearOfferFilters}
+                    className="text-xs text-gray-400 hover:text-brand-gold underline"
+                  >
+                    Clear all filters
+                  </button>
+                </div>
+              )}
 
               {/* Offers Table */}
               {offersLoading ? (
@@ -630,7 +732,7 @@ const AdminDashboard = () => {
                 </div>
               ) : offers.length === 0 ? (
                 <div className="text-center py-12 text-gray-400">
-                  No offer letters found yet. Sync from Google Sheets or create one above.
+                  No offer letters match the current filters.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -639,11 +741,11 @@ const AdminDashboard = () => {
                       <tr className="border-b border-white/10 text-gray-400 text-xs uppercase tracking-wider">
                         <th className="py-3 pr-4">Offer ID</th>
                         <th className="py-3 pr-4">Candidate</th>
-                        <th className="py-3 pr-4">Role</th>
-                        <th className="py-3 pr-4">Start Date</th>
+                        <th className="py-3 pr-4">Role &amp; Domain</th>
+                        <th className="py-3 pr-4">Issued</th>
                         <th className="py-3 pr-4">Status</th>
-                        <th className="py-3 pr-4">Checks</th>
-                        <th className="py-3 text-right">Action</th>
+                        <th className="py-3 pr-4">PDF</th>
+                        <th className="py-3 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5">
@@ -656,44 +758,75 @@ const AdminDashboard = () => {
                             <p className="text-white font-medium">{offer.candidateName}</p>
                             <p className="text-gray-500 text-xs">{offer.candidateEmail}</p>
                           </td>
-                          <td className="py-3.5 pr-4 text-gray-300">{offer.internshipRole}</td>
+                          <td className="py-3.5 pr-4">
+                            <p className="text-gray-200">{offer.internshipRole}</p>
+                            <p className="text-gray-500 text-xs">{offer.domain || 'Software Development'}</p>
+                          </td>
                           <td className="py-3.5 pr-4 text-gray-400 whitespace-nowrap">
-                            {offer.startDate ? new Date(offer.startDate).toLocaleDateString() : '—'}
+                            {offer.issuedDate ? new Date(offer.issuedDate).toLocaleDateString() : '—'}
                           </td>
                           <td className="py-3.5 pr-4">
-                            {offer.status === 'active' ? (
+                            {offer.status === 'active' && (
                               <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-green-500/20 text-green-400">
                                 ACTIVE
                               </span>
-                            ) : (
+                            )}
+                            {offer.status === 'pending' && (
+                              <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-blue-500/20 text-blue-300">
+                                PENDING
+                              </span>
+                            )}
+                            {offer.status === 'revoked' && (
                               <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-400">
                                 REVOKED
                               </span>
                             )}
                           </td>
-                          <td className="py-3.5 pr-4 text-gray-400 font-mono">
-                            {offer.verificationCount || 0}
+                          <td className="py-3.5 pr-4 whitespace-nowrap">
+                            {offer.source?.pdfUrl ? (
+                              <a
+                                href={offer.source.pdfUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-brand-gold hover:underline"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                PDF
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            ) : (
+                              <span className="text-xs text-gray-600">—</span>
+                            )}
                           </td>
                           <td className="py-3.5 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => handleToggleOfferStatus(offer)}
-                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                                offer.status === 'active'
-                                  ? 'bg-red-500/15 text-red-400 hover:bg-red-500/25 border border-red-500/30'
-                                  : 'bg-green-500/15 text-green-400 hover:bg-green-500/25 border border-green-500/30'
-                              }`}
-                            >
-                              {offer.status === 'active' ? (
-                                <>
-                                  <Ban className="w-3.5 h-3.5" /> Revoke
-                                </>
-                              ) : (
-                                <>
-                                  <RotateCcw className="w-3.5 h-3.5" /> Reinstate
-                                </>
-                              )}
-                            </button>
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedOffer(offer)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white/10 text-gray-200 hover:bg-white/20 transition-colors"
+                              >
+                                <Eye className="w-3.5 h-3.5" /> Details
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleOfferStatus(offer)}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                                  offer.status === 'active'
+                                    ? 'bg-red-500/15 text-red-400 hover:bg-red-500/25 border border-red-500/30'
+                                    : 'bg-green-500/15 text-green-400 hover:bg-green-500/25 border border-green-500/30'
+                                }`}
+                              >
+                                {offer.status === 'active' ? (
+                                  <>
+                                    <Ban className="w-3.5 h-3.5" /> Revoke
+                                  </>
+                                ) : (
+                                  <>
+                                    <RotateCcw className="w-3.5 h-3.5" /> Activate
+                                  </>
+                                )}
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -702,6 +835,140 @@ const AdminDashboard = () => {
                 </div>
               )}
             </div>
+
+            {/* Candidate, Internship Details & Generation History Modal */}
+            <AnimatePresence>
+              {selectedOffer && (
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+                  onClick={() => setSelectedOffer(null)}
+                >
+                  <motion.div
+                    initial={{ scale: 0.95, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.95, opacity: 0 }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-2xl max-h-[85vh] overflow-y-auto bg-[#0A1120] border border-white/15 rounded-3xl p-6 md:p-8 shadow-2xl space-y-6"
+                  >
+                    <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
+                      <div>
+                        <p className="text-xs uppercase tracking-wider text-brand-gold font-mono">
+                          {selectedOffer.offerId}
+                        </p>
+                        <h3 className="text-2xl font-bold text-white font-outfit mt-0.5">
+                          {selectedOffer.candidateName}
+                        </h3>
+                        <p className="text-gray-400 text-sm">{selectedOffer.candidateEmail}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOffer(null)}
+                        className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300"
+                        aria-label="Close details"
+                      >
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                      <div className="bg-black/30 rounded-xl p-3.5 border border-white/5">
+                        <p className="text-gray-500 text-xs">Internship Role</p>
+                        <p className="text-white font-medium mt-0.5">{selectedOffer.internshipRole}</p>
+                      </div>
+                      <div className="bg-black/30 rounded-xl p-3.5 border border-white/5">
+                        <p className="text-gray-500 text-xs">Domain</p>
+                        <p className="text-white font-medium mt-0.5">
+                          {selectedOffer.domain || 'Software Development'}
+                        </p>
+                      </div>
+                      <div className="bg-black/30 rounded-xl p-3.5 border border-white/5">
+                        <p className="text-gray-500 text-xs">College &amp; Roll Number</p>
+                        <p className="text-white font-medium mt-0.5">
+                          {selectedOffer.collegeName || '—'}
+                          {selectedOffer.rollNumber ? ` (${selectedOffer.rollNumber})` : ''}
+                        </p>
+                      </div>
+                      <div className="bg-black/30 rounded-xl p-3.5 border border-white/5">
+                        <p className="text-gray-500 text-xs">Duration / Mode / Stipend</p>
+                        <p className="text-white font-medium mt-0.5">
+                          {[selectedOffer.duration, selectedOffer.mode, selectedOffer.stipend]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                      </div>
+                      <div className="bg-black/30 rounded-xl p-3.5 border border-white/5">
+                        <p className="text-gray-500 text-xs">Start / End Date</p>
+                        <p className="text-white font-medium mt-0.5">
+                          {selectedOffer.startDate
+                            ? new Date(selectedOffer.startDate).toLocaleDateString()
+                            : '—'}
+                          {selectedOffer.endDate
+                            ? ` → ${new Date(selectedOffer.endDate).toLocaleDateString()}`
+                            : ''}
+                        </p>
+                      </div>
+                      <div className="bg-black/30 rounded-xl p-3.5 border border-white/5">
+                        <p className="text-gray-500 text-xs">Public Verifications</p>
+                        <p className="text-white font-medium mt-0.5">
+                          {selectedOffer.verificationCount || 0} check(s)
+                          {selectedOffer.lastVerifiedAt
+                            ? ` · Last: ${new Date(selectedOffer.lastVerifiedAt).toLocaleString()}`
+                            : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    {selectedOffer.source?.pdfUrl && (
+                      <a
+                        href={selectedOffer.source.pdfUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm text-brand-navy"
+                        style={{ background: 'linear-gradient(135deg, #F4C542 0%, #D4AF37 100%)' }}
+                      >
+                        <FileText className="w-4 h-4" />
+                        Open Generated Offer PDF
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                    )}
+
+                    {/* Generation & Status History */}
+                    <div className="border-t border-white/10 pt-4">
+                      <h4 className="text-sm font-bold text-white flex items-center gap-2 mb-3">
+                        <History className="w-4 h-4 text-brand-gold" />
+                        Offer Generation &amp; Audit History
+                      </h4>
+                      {selectedOffer.history && selectedOffer.history.length > 0 ? (
+                        <div className="space-y-2.5 max-h-48 overflow-y-auto pr-1">
+                          {[...selectedOffer.history].reverse().map((entry, idx) => (
+                            <div
+                              key={idx}
+                              className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 bg-black/30 border border-white/5 rounded-xl px-3.5 py-2.5 text-xs"
+                            >
+                              <div>
+                                <span className="font-mono uppercase font-bold text-brand-gold">
+                                  {entry.action}
+                                </span>
+                                {entry.note && <span className="text-gray-300 ml-2">{entry.note}</span>}
+                                <p className="text-gray-500 mt-0.5">By: {entry.actor || 'system'}</p>
+                              </div>
+                              <span className="text-gray-500 whitespace-nowrap">
+                                {entry.timestamp ? new Date(entry.timestamp).toLocaleString() : ''}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-gray-500">No history events recorded yet.</p>
+                      )}
+                    </div>
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </motion.div>
         )}
       </div>

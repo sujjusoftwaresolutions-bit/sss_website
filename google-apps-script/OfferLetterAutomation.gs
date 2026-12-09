@@ -19,6 +19,7 @@ const COLS = {
   COLLEGE_NAME: 'College Name',
   ROLL_NUMBER: 'Roll Number',
   INTERNSHIP_ROLE: 'Internship Role',
+  DOMAIN: 'Domain',
   DEPARTMENT: 'Department',
   DURATION: 'Duration',
   MODE: 'Mode',
@@ -161,6 +162,7 @@ function generateDocAndPdf_(config, offerData, verifyUrl) {
     '{{COLLEGE_NAME}}': offerData.collegeName || '',
     '{{ROLL_NUMBER}}': offerData.rollNumber || '',
     '{{INTERNSHIP_ROLE}}': offerData.internshipRole,
+    '{{DOMAIN}}': offerData.domain || 'Software Development',
     '{{DEPARTMENT}}': offerData.department || '',
     '{{DURATION}}': offerData.duration || '',
     '{{MODE}}': offerData.mode || 'Remote',
@@ -232,6 +234,18 @@ function generatePendingOfferLetters() {
       const existingOfferId = h[COLS.OFFER_ID] !== undefined ? String(row[h[COLS.OFFER_ID]] || '').trim() : '';
       const issuedDate = h[COLS.ISSUED_DATE] !== undefined ? formatDateIso_(row[h[COLS.ISSUED_DATE]]) : formatDateIso_(new Date());
 
+      // Guard against duplicate Offer IDs within the sheet itself
+      if (existingOfferId) {
+        const duplicateInSheet = values.some(function (otherRow, otherIdx) {
+          if (otherIdx === i) return false;
+          const otherId = h[COLS.OFFER_ID] !== undefined ? String(otherRow[h[COLS.OFFER_ID]] || '').trim().toUpperCase() : '';
+          return otherId && otherId === existingOfferId.toUpperCase();
+        });
+        if (duplicateInSheet) {
+          throw new Error('Duplicate Offer ID in sheet: ' + existingOfferId);
+        }
+      }
+
       const payload = {
         offerId: existingOfferId || undefined,
         candidateName: candidateName,
@@ -239,6 +253,7 @@ function generatePendingOfferLetters() {
         collegeName: h[COLS.COLLEGE_NAME] !== undefined ? String(row[h[COLS.COLLEGE_NAME]] || '').trim() : '',
         rollNumber: h[COLS.ROLL_NUMBER] !== undefined ? String(row[h[COLS.ROLL_NUMBER]] || '').trim() : '',
         internshipRole: internshipRole,
+        domain: h[COLS.DOMAIN] !== undefined ? String(row[h[COLS.DOMAIN]] || 'Software Development').trim() : 'Software Development',
         department: h[COLS.DEPARTMENT] !== undefined ? String(row[h[COLS.DEPARTMENT]] || '').trim() : '',
         duration: h[COLS.DURATION] !== undefined ? String(row[h[COLS.DURATION]] || '').trim() : '',
         mode: h[COLS.MODE] !== undefined ? String(row[h[COLS.MODE]] || 'Remote').trim() : 'Remote',
@@ -347,7 +362,7 @@ function syncAllStatuses() {
     const status = h[COLS.STATUS] !== undefined ? String(row[h[COLS.STATUS]] || '').trim().toLowerCase() : '';
     const reason = h[COLS.REVOKED_REASON] !== undefined ? String(row[h[COLS.REVOKED_REASON]] || '').trim() : '';
 
-    if (!offerId || (status !== 'active' && status !== 'revoked')) continue;
+    if (!offerId || (status !== 'active' && status !== 'revoked' && status !== 'pending')) continue;
 
     try {
       apiRequest_(

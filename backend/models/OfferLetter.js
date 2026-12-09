@@ -1,6 +1,40 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 
+const offerHistoryEntrySchema = new mongoose.Schema(
+  {
+    action: {
+      type: String,
+      enum: [
+        'created',
+        'synced',
+        'pdf_generated',
+        'activated',
+        'revoked',
+        'reinstated',
+        'marked_pending',
+        'token_regenerated',
+      ],
+      required: true,
+    },
+    actor: {
+      type: String,
+      default: 'system',
+      trim: true,
+    },
+    note: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    timestamp: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { _id: false }
+);
+
 const offerLetterSchema = new mongoose.Schema(
   {
     offerId: {
@@ -44,6 +78,12 @@ const offerLetterSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    domain: {
+      type: String,
+      default: 'Software Development',
+      trim: true,
+      index: true,
+    },
     department: {
       type: String,
       default: '',
@@ -75,6 +115,7 @@ const offerLetterSchema = new mongoose.Schema(
     issuedDate: {
       type: Date,
       default: Date.now,
+      index: true,
     },
     issuedBy: {
       type: String,
@@ -83,7 +124,7 @@ const offerLetterSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['active', 'revoked'],
+      enum: ['pending', 'active', 'revoked'],
       default: 'active',
       index: true,
     },
@@ -101,6 +142,10 @@ const offerLetterSchema = new mongoose.Schema(
       sheetRowNumber: { type: Number, default: null },
       googleDocId: { type: String, default: '', trim: true },
       pdfUrl: { type: String, default: '', trim: true },
+    },
+    history: {
+      type: [offerHistoryEntrySchema],
+      default: [],
     },
     verificationCount: {
       type: Number,
